@@ -85,3 +85,29 @@ All endpoints enforce auth + input validation.
 - Contradiction detection becomes noisy and expensive without strong pre-filtering before model calls — naive all-pairs comparison on 100 entries would cost 4,950 API calls; tag-based grouping reduces this to ~50.
 - AI-backed write paths need idempotency primitives (canonical ordering + dedupe) to keep persistence clean.
 - Reliability comes from boundaries: schema validation, timeout/retry handling, and route-level throttling.
+
+### Contradiction comparison coverage
+
+Contradiction analysis now schedules explicit pairs whose tags match after trimming and case normalization. Empty tags and substring matches do not qualify. An entry can appear in several batches, so a bridge entry with two topics no longer hides candidate pairs from the second topic. Every scheduled pair is assigned once; response pairs outside that batch's schedule, including self-pairs, are discarded, and reversed duplicates are collapsed.
+
+Each analysis schedules at most 1,000 candidate pairs across 8 batches with at most 20 entries per batch. Existing Gemini retries still apply to each batch; the eight-batch cap is not an eight-HTTP-attempt cap. When a limit is reached, deterministic ID ordering chooses the same subset on repeated requests. The API returns `coverage` alongside `contradictions`, including candidate/analyzed/skipped/failed pair counts, analyzed entries, and limits. `coverage.complete` means all shared-tag candidates were checked successfully, not that every possible pair in the knowledge base was checked or that the model cannot miss conflicts. A malformed or empty upstream response is a failed batch; successful empty lists are accepted as no potential conflicts returned. If all scheduled batches fail, the API returns an error rather than an empty success.
+
+The comparison modal displays coverage and partial failures. API clients can submit smaller entry sets to check omitted candidates. The dashboard currently submits all loaded entries and has no subset selector; rerunning that scan does not automatically resume. There is no measured recall guarantee.
+
+### Source-grounded review
+
+New analysis includes at most the first 6,000 characters of each stored `rawText`. Both entries in a candidate pair must have source text; sources without it (including URL-only video entries) are counted as unavailable instead of silently using their summaries as evidence. The model must return verbatim passages from each corresponding excerpt. Server-side exact substring checks reject missing, invented, paraphrased, too-short, or out-of-excerpt quotes. Responses include source entry IDs, exact offsets, quote text, and excerpt/source lengths. The modal shows matched passages and identifies incomplete source coverage and rejected evidence.
+
+Quote matching proves only that text occurs in a stored source snapshot; it does not establish logical contradiction, author reliability, truth, or current webpage content. Original source context, dates, assumptions and scope still need review. A genuine conflict may be rejected when its evidence lies beyond the excerpt or the model changes whitespace. No model accuracy was measured as part of this implementation.
+
+Evidence spans are currently returned for the active analysis only. Existing contradiction persistence stores descriptions and pair IDs, not immutable source snapshots or evidence. Historical records are not relabeled as source-verified; durable provenance needs a separate schema migration and review workflow. No database migration was applied.
+
+The active review now offers **Download review JSON**, including zero-finding and partial scans. This saves a local packet with the server-captured source excerpts, source and excerpt SHA-256 hashes, entry URLs/tags, revalidated quote offsets, scan coverage, generation time, and configured model alias. Sources are sorted by entry ID and capped at the same 6,000-character limit used for analysis. Offsets count JavaScript UTF-16 code units; hashes cover UTF-8 text. The full-source hash identifies omitted content but does not preserve it. The provider's resolved model revision is unknown, and the packet is not a signed or independently attested record. Downloaded excerpts may contain your private saved text. This adds portable evidence without changing database persistence or reconstructing evidence for historical records.
+
+The modal uses one stable selection effect and an abortable request lifecycle. Strict-mode discarded effects do not send duplicate requests; closing or replacing a selection suppresses stale responses.
+
+Run deterministic planner and output-filter checks without credentials, network, or model calls (Node 24+):
+
+```sh
+node --test tests/contradiction-candidates.test.mjs tests/request-lifecycle.test.mjs tests/contradiction-evidence.test.mjs tests/contradiction-review.test.mjs
+```

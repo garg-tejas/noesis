@@ -1,0 +1,27 @@
+"use client"
+
+import { useState } from "react"
+import Link from "next/link"
+import { BookOpen, GitCompareArrows, Search } from "lucide-react"
+import KnowledgeCard from "@/components/KnowledgeCard"
+import { SourceComparisonEvidence } from "@/components/SourceComparisonEvidence"
+import type { Contradiction, KnowledgeEntry } from "@/types"
+
+const entries: KnowledgeEntry[] = [
+  { id: "preview-source-a", sourceType: "blog", originalUrl: "", author: "Illustrative research note A", createdAt: Date.UTC(2026, 9, 24), isFavorite: true, rawText: "Retrieval should return a small set of passages selected for their relevance. A larger context window does not guarantee better evidence. This is synthetic text created solely to preview the interface.", userNotes: "Check whether this claim changes for multi-hop questions. Compare the evidence selection criteria before treating it as a contradiction.", distilled: { core_ideas: ["Better evidence can matter more than a longer context window.", "The retrieval strategy should match the type of question."], context: "An illustrative note about choosing a retrieval strategy. This record is synthetic and is not a benchmark, paper, or real saved source.", actionables: ["Compare evidence quality for simple and multi-hop questions."], tags: ["retrieval", "evaluation"], quality_score: 82 } },
+  { id: "preview-source-b", sourceType: "other", originalUrl: "", author: "Illustrative research note B", createdAt: Date.UTC(2026, 9, 23), isFavorite: false, rawText: "Longer context can help when the answer requires connecting distant passages. Compare context size and retrieval quality separately. This is synthetic text created solely to preview the interface.", distilled: { core_ideas: ["Some questions need evidence from distant parts of a document."], context: "A second synthetic note provides a different scope, so the apparent tension needs contextual review rather than an automatic verdict.", actionables: [], tags: ["retrieval", "long-context"], quality_score: 71 } },
+]
+const sourceEvidence = (entry: KnowledgeEntry, quote: string) => ({ entryId: entry.id, quote, start: entry.rawText!.indexOf(quote), end: entry.rawText!.indexOf(quote) + quote.length, excerptLength: entry.rawText!.length, sourceLength: entry.rawText!.length })
+const contradictions: Contradiction[] = [{ item1_id: entries[0].id, item2_id: entries[1].id, description: "Illustrative tension: a small relevant passage set versus longer context. The claims may be compatible under different question types; review their scope.", evidence: { kind: "stored_source_excerpt", source1: sourceEvidence(entries[0], "A larger context window does not guarantee better evidence."), source2: sourceEvidence(entries[1], "Longer context can help when the answer requires connecting distant passages.") } }]
+
+const noUpdate = () => {}
+
+export function ResearchDeskPreview() {
+  const [view, setView] = useState<"library" | "comparison">("library")
+  return <div className="noesis-shell">
+    <aside className="desk-sidebar"><div><Link href="/" className="font-display text-3xl">Noesis.</Link><p className="desk-label mt-2">Design inspection / Local only</p></div><nav aria-label="Component preview"><button className="desk-nav-button" aria-pressed={view === "library"} onClick={() => setView("library")}><BookOpen size={16} />Reading room</button><button className="desk-nav-button" aria-pressed={view === "comparison"} onClick={() => setView("comparison")}><GitCompareArrows size={16} />Source comparison</button></nav><p className="text-xs leading-6 text-[#a4b1bf]">Synthetic fixtures demonstrate the actual source-card and comparison components. No authentication, storage, provider, or model requests run here.</p><Link href="/" className="text-sm underline underline-offset-4 mt-auto">Back to Noesis</Link></aside>
+    <main className="desk-workspace"><p role="note" className="border border-[#d6b8a7] bg-[#f0e7de] p-4 mb-7 text-sm leading-6">Development-only preview. All records, scores, and conflicts below are illustrative fixtures, not project results. Mutation controls are disabled.</p><header className="desk-masthead"><div><p className="desk-label text-primary mb-3">{view === "library" ? "Library / Component inspection" : "Evidence / Component inspection"}</p><h1 className="text-4xl md:text-5xl">{view === "library" ? "The reading room" : "Put the sources side by side."}</h1></div></header>
+      {view === "library" ? <><section aria-label="Illustrative fixture counts" className="desk-stats">{[{ label: "Fixture sources", value: 2 }, { label: "Model score / 100", value: "Illustrative" }, { label: "Favorites", value: 1 }, { label: "Example tension", value: 1 }].map(stat => <div key={stat.label}><p className="desk-label text-muted-foreground">{stat.label}</p><p className="font-display text-2xl mt-2">{stat.value}</p></div>)}</section><p className="desk-label text-muted-foreground mb-5 flex items-center gap-2"><Search size={14} />Open a source to inspect reading notes</p>{entries.map(entry => <KnowledgeCard key={entry.id} entry={entry} onUpdate={noUpdate} readOnly />)}</> : <div className="desk-modal mt-7 border border-border p-5 md:p-8"><p className="text-sm leading-7 text-muted-foreground mb-7">Illustrative display of the shared comparison component. Both passages are synthetic; no analysis was run.</p><SourceComparisonEvidence entries={entries} contradictions={contradictions} /></div>}
+    </main>
+  </div>
+}

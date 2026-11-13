@@ -11,6 +11,7 @@ import type { KnowledgeEntry } from "@/types"
 import { errorResponse } from "@/lib/api/errors"
 import { consumeRateLimit, getClientIp } from "@/lib/api/rate-limit"
 import { createRouteLogger } from "@/lib/api/server-log"
+import { createContradictionReview } from "@/lib/contradiction-evidence"
 
 const CONTRADICTION_RATE_LIMIT_MAX_REQUESTS = Number.parseInt(
   process.env.CONTRADICTION_RATE_LIMIT_MAX_REQUESTS || "5",
@@ -130,7 +131,7 @@ export async function POST(request: NextRequest) {
       entriesMap.set(entry.id, entry)
     })
 
-    const contradictions = await findContradictions(
+    const { contradictions, coverage } = await findContradictions(
       entries,
       apiKey
     )
@@ -142,6 +143,10 @@ export async function POST(request: NextRequest) {
         entriesMap.has(contradiction.item2_id)
     )
     const droppedContradictions = contradictions.length - validContradictions.length
+
+    const review = await createContradictionReview(entries, validContradictions, coverage, {
+      configuredModel: process.env.NEXT_PUBLIC_GEMINI_MODEL || "gemini-3-flash-preview",
+    })
 
     const persistence = await saveContradictionsForUser(
       validContradictions,
@@ -189,11 +194,16 @@ export async function POST(request: NextRequest) {
       persistedCreated: persistence.created,
       persistedSkipped: persistence.skipped,
       droppedContradictions,
+      analyzedPairs: coverage.analyzedPairs,
+      skippedPairs: coverage.skippedPairs,
+      failedPairs: coverage.failedPairs,
       durationMs: log.elapsedMs(),
     })
 
     return NextResponse.json({
       contradictions: validContradictions,
+      coverage,
+      review,
       persistence: {
         created: persistence.created,
         skipped: persistence.skipped,

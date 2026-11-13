@@ -22,6 +22,20 @@ type FailedEvent = {
   discovered_at: string
 }
 
+async function fetchIntegration(signal?: AbortSignal): Promise<Integration> {
+  const response = await fetch("/api/integrations/substack", { signal })
+  const payload = await response.json()
+  if (!response.ok) throw new Error(payload.error || "Could not load integration")
+  return payload.integration
+}
+
+async function fetchFailedEvents(signal?: AbortSignal): Promise<FailedEvent[]> {
+  const response = await fetch("/api/integrations/substack/events", { signal })
+  const payload = await response.json()
+  if (!response.ok) throw new Error(payload.error || "Could not load failed syncs")
+  return payload.events
+}
+
 export default function IntegrationsPage() {
   const [integration, setIntegration] = useState<Integration>(null)
   const [failedEvents, setFailedEvents] = useState<FailedEvent[]>([])
@@ -36,27 +50,36 @@ export default function IntegrationsPage() {
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
-    const response = await fetch("/api/integrations/substack")
-    const payload = await response.json()
-    if (!response.ok) throw new Error(payload.error || "Could not load integration")
-    setIntegration(payload.integration)
-    if (payload.integration) {
-      setSyncLikes(payload.integration.sync_likes)
-      setSyncSaves(payload.integration.sync_saves)
+    const integration = await fetchIntegration()
+    setIntegration(integration)
+    if (integration) {
+      setSyncLikes(integration.sync_likes)
+      setSyncSaves(integration.sync_saves)
     }
   }, [])
 
   const loadFailedEvents = useCallback(async () => {
-    const response = await fetch("/api/integrations/substack/events")
-    const payload = await response.json()
-    if (!response.ok) throw new Error(payload.error || "Could not load failed syncs")
-    setFailedEvents(payload.events)
+    setFailedEvents(await fetchFailedEvents())
   }, [])
 
   useEffect(() => {
-    Promise.all([load(), loadFailedEvents()]).catch((err) => setError(err instanceof Error ? err.message : "Could not load integration"))
-      .finally(() => setIsLoading(false))
-  }, [load])
+    const controller = new AbortController()
+    Promise.all([fetchIntegration(controller.signal), fetchFailedEvents(controller.signal)])
+      .then(([integration, events]) => {
+        if (controller.signal.aborted) return
+        setIntegration(integration)
+        setFailedEvents(events)
+        if (integration) {
+          setSyncLikes(integration.sync_likes)
+          setSyncSaves(integration.sync_saves)
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Could not load integration")
+      })
+      .finally(() => { if (!controller.signal.aborted) setIsLoading(false) })
+    return () => controller.abort()
+  }, [])
 
   async function connect(event: FormEvent) {
     event.preventDefault()

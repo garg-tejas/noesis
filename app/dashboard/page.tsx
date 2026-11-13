@@ -3,7 +3,6 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import {
     Search,
-    Filter,
     Plus,
     Layout,
     Twitter,
@@ -11,7 +10,6 @@ import {
     Youtube,
     GitCompareArrows,
     LogOut,
-    User,
     Settings,
 } from "lucide-react"
 import dynamic from "next/dynamic"
@@ -24,7 +22,6 @@ const IngestionModal = dynamic(() => import("@/components/IngestionModal"), {
 const ContradictionModal = dynamic(() => import("@/components/ContradictionModal"), {
     ssr: false,
 })
-import { BrainCircuitIcon } from "@/components/BrainCircuitIcon"
 import { DashboardSkeleton } from "@/components/ui/skeleton"
 import {
     getEntries,
@@ -303,334 +300,70 @@ export default function DashboardPage() {
         })
     }, [])
 
-    if (isLoading) {
-        return <DashboardSkeleton />
+    const openComparison = async () => {
+        try {
+            setQueryError(null)
+            setAllEntriesForContradictions(await getAllEntries())
+            setIsContradictionModalOpen(true)
+        } catch (error) {
+            if (error instanceof ApiClientError && error.code === "UNAUTHORIZED") {
+                router.push("/auth/login")
+                return
+            }
+            setQueryError(error instanceof ApiClientError ? toUserFacingErrorMessage(error, "Unable to load sources for comparison.") : "Unable to load sources for comparison.")
+        }
     }
 
+    if (isLoading) return <DashboardSkeleton />
+
     return (
-        <div className="min-h-screen bg-[#F8F9FB] text-slate-900 font-sans flex">
-            {/* Sidebar (Filters) */}
-            <aside className="w-64 bg-white border-r border-gray-200 hidden md:flex flex-col fixed h-full z-10">
-                <div className="p-6 border-b border-gray-100">
-                    <div className="flex items-center gap-2 text-brand-600 font-bold text-lg">
-                        <BrainCircuitIcon className="w-6 h-6" />
-                        <span>Noesis</span>
-                    </div>
-                    <p className="text-xs text-gray-500 mt-1">AI Knowledge Curation Platform</p>
-                </div>
-
-                <div className="flex-1 overflow-y-auto p-4 space-y-8">
-                    {/* Main Navigation */}
-                    <nav className="space-y-1">
-                        <button
-                            onClick={() => {
-                                setCurrentPage(1)
-                                setFilters((f) => ({ ...f, sourceFilter: "all" }))
-                            }}
-                            className={`w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors ${filters.sourceFilter === "all" ? "bg-gray-100 text-gray-900" : "text-gray-600 hover:bg-gray-50"}`}
-                        >
-                            <Layout className="w-4 h-4" /> All Knowledge
-                        </button>
-                        <button
-                            onClick={() => {
-                                setCurrentPage(1)
-                                setFilters((f) => ({ ...f, sourceFilter: "twitter" }))
-                            }}
-                            className={`w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors ${filters.sourceFilter === "twitter" ? "bg-blue-50 text-blue-700" : "text-gray-600 hover:bg-gray-50"}`}
-                        >
-                            <Twitter className="w-4 h-4" /> Twitter / X
-                        </button>
-                        <button
-                            onClick={() => {
-                                setCurrentPage(1)
-                                setFilters((f) => ({ ...f, sourceFilter: "blog" }))
-                            }}
-                            className={`w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors ${filters.sourceFilter === "blog" ? "bg-purple-50 text-purple-700" : "text-gray-600 hover:bg-gray-50"}`}
-                        >
-                            <BookOpen className="w-4 h-4" /> Blog Posts
-                        </button>
-                        <button
-                            onClick={() => {
-                                setCurrentPage(1)
-                                setFilters((f) => ({ ...f, sourceFilter: "youtube" }))
-                            }}
-                            className={`w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors ${filters.sourceFilter === "youtube" ? "bg-red-50 text-red-700" : "text-gray-600 hover:bg-gray-50"}`}
-                        >
-                            <Youtube className="w-4 h-4" /> YouTube Videos
-                        </button>
-                        <button
-                            onClick={async () => {
-                                try {
-                                    setQueryError(null)
-                                    const allEntries = await getAllEntries()
-                                    setAllEntriesForContradictions(allEntries)
-                                    setIsContradictionModalOpen(true)
-                                } catch (error) {
-                                    console.error("Failed to load entries for contradiction analysis:", error)
-                                    if (error instanceof ApiClientError && error.code === "UNAUTHORIZED") {
-                                        router.push("/auth/login")
-                                        return
-                                    }
-                                    if (error instanceof ApiClientError) {
-                                        setQueryError(toUserFacingErrorMessage(error, "Failed to load entries for contradiction analysis"))
-                                    } else {
-                                        setQueryError("Failed to load entries for contradiction analysis.")
-                                    }
-                                }
-                            }}
-                            className="w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors text-orange-700 bg-orange-50 hover:bg-orange-100 mt-2"
-                        >
-                            <GitCompareArrows className="w-4 h-4" /> Run Tension Scan
-                        </button>
+        <div className="noesis-shell">
+            <aside className="desk-sidebar">
+                <div><Link href="/" className="font-display text-3xl">Noesis<span className="text-[#a4c3ff]">.</span></Link><p className="desk-label mt-2">Your research desk</p></div>
+                <div>
+                    <p className="desk-label mb-3">Source index</p>
+                    <nav aria-label="Library source filters">
+                        {([{ value: "all", label: "All sources", Icon: Layout }, { value: "twitter", label: "Threads / X", Icon: Twitter }, { value: "blog", label: "Articles", Icon: BookOpen }, { value: "youtube", label: "Video", Icon: Youtube }] as const).map(({ value, label, Icon }) => <button key={value} type="button" aria-pressed={filters.sourceFilter === value} className="desk-nav-button" onClick={() => { setCurrentPage(1); setFilters(f => ({ ...f, sourceFilter: value })) }}><Icon size={16} />{label}</button>)}
                     </nav>
-
-                    {/* Quality Filter */}
-                    <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                            <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Quality Threshold</h3>
-                            <span className="text-xs font-medium text-gray-700">{Math.round(filters.minQualityScore)}</span>
-                        </div>
-                        <input
-                            type="range"
-                            min="0"
-                            max="100"
-                            step="5"
-                            value={filters.minQualityScore}
-                            onChange={(e) => {
-                                setCurrentPage(1)
-                                setFilters((f) => ({ ...f, minQualityScore: parseFloat(e.target.value) }))
-                            }}
-                            className="w-full h-1 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-brand-600"
-                        />
-                        <label className="flex items-center gap-2 text-xs">
-                            <input
-                                type="checkbox"
-                                checked={showLowQuality}
-                                onChange={(e) => {
-                                    setCurrentPage(1)
-                                    setShowLowQuality(e.target.checked)
-                                }}
-                                className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
-                            />
-                            <span className="text-xs text-gray-500 cursor-pointer">
-                                Show low quality (&lt;40%)
-                            </span>
-                        </label>
-                    </div>
-
-                    {/* Tags */}
-                    <div>
-                        <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">Tags</h3>
-                        <div className="flex flex-wrap gap-2">
-                            {availableTags.length === 0 && <span className="text-xs text-gray-400 italic">No tags yet</span>}
-                            {availableTags.map((tag) => (
-                                <button
-                                    key={tag}
-                                    onClick={() => toggleTag(tag)}
-                                    className={`px-2 py-1 text-xs rounded-md border transition-colors ${filters.selectedTags.includes(tag)
-                                        ? "bg-brand-100 text-brand-700 border-brand-200"
-                                        : "bg-white text-gray-600 border-gray-200 hover:border-gray-300"
-                                        }`}
-                                >
-                                    {tag}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
                 </div>
-
-                {/* User Section */}
-                <div className="p-4 border-t border-gray-100 space-y-2">
-                    <div className="flex items-center gap-2 text-sm text-gray-600 px-2">
-                        <User className="w-4 h-4" />
-                        <span className="truncate text-xs">{userEmail}</span>
-                    </div>
-                    <button
-                        onClick={handleLogout}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-600 hover:bg-red-50 hover:text-red-600 rounded-lg transition-colors"
-                    >
-                        <LogOut className="w-4 h-4" />
-                        Sign out
-                    </button>
+                <div className="border-y border-[#34404d] py-5">
+                    <p className="desk-label mb-3">Cross-source research</p>
+                    <button type="button" onClick={openComparison} className="desk-nav-button !text-[#a4c3ff]"><GitCompareArrows size={17} />Compare source claims</button>
+                    <p className="text-xs leading-5 text-[#a4b1bf] mt-3">Review shared-topic sources side by side, with source passages and explicit scan coverage.</p>
+                </div>
+                <div className="desk-sidebar-filters space-y-6">
+                    <div><label htmlFor="quality-threshold" className="desk-label flex justify-between mb-4">Model score minimum <span>{filters.minQualityScore}</span></label><input id="quality-threshold" type="range" min="0" max="100" step="5" value={filters.minQualityScore} onChange={e => { setCurrentPage(1); setFilters(f => ({ ...f, minQualityScore: Number(e.target.value) })) }} className="w-full accent-[#a4c3ff]" /><label className="flex gap-2 items-center text-xs text-[#c5ced7] mt-3"><input type="checkbox" checked={showLowQuality} onChange={e => { setCurrentPage(1); setShowLowQuality(e.target.checked) }} />Include scores below 40</label><p className="text-[11px] leading-5 text-[#a4b1bf] mt-3">Generated scores help sort the library; they do not verify a source.</p></div>
+                    <div><p className="desk-label mb-3">Topics</p><div className="flex flex-wrap gap-2">{availableTags.length ? availableTags.map(tag => <button key={tag} type="button" aria-pressed={filters.selectedTags.includes(tag)} onClick={() => toggleTag(tag)} className={`source-tag ${filters.selectedTags.includes(tag) ? "!bg-[#a4c3ff] !text-[#101720] !border-[#a4c3ff]" : "!border-[#34404d] text-[#c5ced7]"}`}>{tag}</button>) : <span className="text-xs text-[#a4b1bf]">Topics appear when you add sources.</span>}</div></div>
+                </div>
+                <div className="desk-account mt-auto pt-6 border-t border-[#34404d] space-y-3">
+                    <p className="text-xs text-[#a4b1bf] truncate" title={userEmail}>{userEmail}</p>
+                    <Link href="/dashboard/integrations" className="flex items-center gap-2 text-xs text-[#c5ced7]"><Settings size={14} />Source integrations</Link>
+                    <button onClick={handleLogout} className="flex items-center gap-2 text-xs text-[#c5ced7]"><LogOut size={14} />Sign out</button>
                 </div>
             </aside>
-
-            {/* Main Content */}
-            <main className="flex-1 md:ml-64">
-                <div className="p-6 md:p-8">
-                    {/* Header */}
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
-                        <div>
-                            <h1 className="text-2xl font-bold text-gray-900">Knowledge Curation Workspace</h1>
-                            <p className="text-gray-500 text-sm mt-1">
-                                {pagination.total} {pagination.total === 1 ? "entry" : "entries"}
-                                {filters.searchQuery && ` matching "${filters.searchQuery}"`}
-                            </p>
-                            {isRefreshing ? <p className="text-xs text-gray-400 mt-1">Updating results...</p> : null}
-                        </div>
-                        <div className="flex items-center gap-3">
-                            <Link href="/dashboard/integrations" className="inline-flex items-center gap-2 px-3 py-2 bg-white border border-gray-200 text-gray-700 text-sm font-medium rounded-lg shadow-sm hover:bg-gray-50 transition-all" title="Integrations">
-                                <Settings className="w-4 h-4" />
-                                <span className="hidden sm:inline">Integrations</span>
-                            </Link>
-                            <div className="relative group">
-                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-brand-500 transition-colors" />
-                                <input
-                                    type="text"
-                                    value={filters.searchQuery}
-                                    onChange={(e) => {
-                                        setCurrentPage(1)
-                                        setFilters((f) => ({ ...f, searchQuery: e.target.value }))
-                                    }}
-                                    placeholder="Search ideas..."
-                                    className="pl-9 pr-4 py-2 bg-white border border-gray-200 rounded-lg text-sm w-64 focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none shadow-sm transition-all"
-                                />
-                            </div>
-                            <button
-                                onClick={() => setIsModalOpen(true)}
-                                className="flex items-center gap-2 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium rounded-lg shadow-md shadow-brand-600/30 transition-all active:scale-95"
-                            >
-                                <Plus className="w-4 h-4" />
-                                Curate New
-                            </button>
-                        </div>
-                    </div>
-                    {queryError ? (
-                        <div className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                            {queryError}
-                        </div>
-                    ) : null}
-                    {statsError ? (
-                        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
-                            {statsError}
-                        </div>
-                    ) : null}
-                    <div className="mb-6 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                        <div className="rounded-xl border border-gray-200 bg-white p-4">
-                            <p className="text-xs uppercase tracking-wide text-gray-500">Total Insights</p>
-                            <p className="mt-2 text-2xl font-semibold text-gray-900">{dashboardStats?.totalEntries ?? 0}</p>
-                        </div>
-                        <div className="rounded-xl border border-gray-200 bg-white p-4">
-                            <p className="text-xs uppercase tracking-wide text-gray-500">Avg Quality</p>
-                            <p className="mt-2 text-2xl font-semibold text-gray-900">{dashboardStats?.averageQualityScore ?? 0}%</p>
-                        </div>
-                        <div className="rounded-xl border border-gray-200 bg-white p-4">
-                            <p className="text-xs uppercase tracking-wide text-gray-500">Favorites</p>
-                            <p className="mt-2 text-2xl font-semibold text-gray-900">{dashboardStats?.favoriteEntries ?? 0}</p>
-                        </div>
-                        <div className="rounded-xl border border-gray-200 bg-white p-4">
-                            <p className="text-xs uppercase tracking-wide text-gray-500">Contradictions Tracked</p>
-                            <p className="mt-2 text-2xl font-semibold text-gray-900">{dashboardStats?.contradictionCount ?? 0}</p>
-                        </div>
-                    </div>
-
-                    <div className="mb-8 grid grid-cols-1 lg:grid-cols-2 gap-4">
-                        <div className="rounded-xl border border-gray-200 bg-white p-4">
-                            <p className="text-xs uppercase tracking-wide text-gray-500">Source Mix</p>
-                            <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
-                                <div className="rounded-md bg-blue-50 px-3 py-2 text-blue-700">Twitter: {dashboardStats?.sourceBreakdown.twitter ?? 0}</div>
-                                <div className="rounded-md bg-purple-50 px-3 py-2 text-purple-700">Blog: {dashboardStats?.sourceBreakdown.blog ?? 0}</div>
-                                <div className="rounded-md bg-red-50 px-3 py-2 text-red-700">YouTube: {dashboardStats?.sourceBreakdown.youtube ?? 0}</div>
-                                <div className="rounded-md bg-gray-100 px-3 py-2 text-gray-700">Other: {dashboardStats?.sourceBreakdown.other ?? 0}</div>
-                            </div>
-                            <p className="mt-3 text-xs text-gray-500">
-                                Quality bands: high {dashboardStats?.qualityBands.high ?? 0}, medium {dashboardStats?.qualityBands.medium ?? 0}, low {dashboardStats?.qualityBands.low ?? 0}
-                            </p>
-                        </div>
-
-                        <div className="rounded-xl border border-gray-200 bg-white p-4">
-                            <p className="text-xs uppercase tracking-wide text-gray-500">Top Tags</p>
-                            <div className="mt-3 flex flex-wrap gap-2">
-                                {(dashboardStats?.topTags || []).length === 0 ? (
-                                    <span className="text-sm text-gray-400 italic">No tags yet</span>
-                                ) : (
-                                    (dashboardStats?.topTags || []).map((item) => (
-                                        <span
-                                            key={item.tag}
-                                            className="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-gray-50 px-2 py-1 text-xs text-gray-700"
-                                        >
-                                            <span>{item.tag}</span>
-                                            <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-gray-600">{item.count}</span>
-                                        </span>
-                                    ))
-                                )}
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Content Grid */}
-                    {pagination.total === 0 && !hasActiveFilters ? (
-                        <div className="flex flex-col items-center justify-center py-20 text-center border-2 border-dashed border-gray-200 rounded-xl bg-white/50">
-                            <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-4">
-                                <BrainCircuitIcon className="w-8 h-8 text-gray-400" />
-                            </div>
-                            <h3 className="text-lg font-medium text-gray-900">Your mind is empty (for now)</h3>
-                            <p className="text-gray-500 max-w-sm mt-2 mb-6">
-                                Start by curating a tweet thread, blog post, or YouTube video to build your knowledge system.
-                            </p>
-                            <button onClick={() => setIsModalOpen(true)} className="text-brand-600 font-medium hover:underline">
-                                Add your first item
-                            </button>
-                        </div>
-                    ) : pagination.total === 0 ? (
-                        <div className="flex flex-col items-center justify-center py-20 text-center">
-                            <Filter className="w-10 h-10 text-gray-300 mb-3" />
-                            <p className="text-gray-500">No items match your filters.</p>
-                            <button
-                                onClick={() => {
-                                    setCurrentPage(1)
-                                    setShowLowQuality(false)
-                                    setFilters(() => ({ searchQuery: "", minQualityScore: 0, selectedTags: [], sourceFilter: "all" }))
-                                }}
-                                className="mt-2 text-brand-600 text-sm font-medium hover:underline"
-                            >
-                                Clear all filters
-                            </button>
-                        </div>
-                    ) : (
-                        <>
-                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pb-8">
-                                {entries.map((entry) => (
-                                    <KnowledgeCard key={entry.id} entry={entry} onUpdate={handleDataMutation} searchQuery={filters.searchQuery} />
-                                ))}
-                            </div>
-
-                            {pagination.totalPages > 1 ? (
-                                <div className="flex items-center justify-between py-4 border-t border-gray-200">
-                                    <button
-                                        onClick={() => setCurrentPage(Math.max(pagination.page - 1, 1))}
-                                        disabled={pagination.page <= 1 || isRefreshing}
-                                        className="px-3 py-2 text-sm font-medium rounded-lg border border-gray-300 bg-white text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
-                                    >
-                                        Previous
-                                    </button>
-                                    <p className="text-sm text-gray-600">
-                                        Page {pagination.page} of {pagination.totalPages}
-                                    </p>
-                                    <button
-                                        onClick={() => setCurrentPage(pagination.page + 1)}
-                                        disabled={!pagination.hasMore || isRefreshing}
-                                        className="px-3 py-2 text-sm font-medium rounded-lg border border-gray-300 bg-white text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
-                                    >
-                                        Next
-                                    </button>
-                                </div>
-                            ) : null}
-                        </>
-                    )}
+            <main className="desk-workspace" id="library">
+                <header className="desk-masthead">
+                    <div><p className="desk-label text-primary mb-3">Library / Working collection</p><h1 className="text-4xl md:text-5xl">The reading room</h1><p className="text-sm text-muted-foreground mt-3">{pagination.total} {pagination.total === 1 ? "source" : "sources"}{hasActiveFilters ? " in this view" : " to think with"}</p></div>
+                    <button onClick={() => setIsModalOpen(true)} className="desk-link desk-link-primary"><Plus size={17} />Add a source</button>
+                </header>
+                <section aria-label="Library overview" className="desk-stats">
+                    {[{ label: "Saved sources", value: dashboardStats?.totalEntries }, { label: "Model score / 100", value: dashboardStats?.averageQualityScore }, { label: "Favorites", value: dashboardStats?.favoriteEntries }, { label: "Tracked tensions", value: dashboardStats?.contradictionCount }].map(stat => <div key={stat.label}><p className="desk-label text-muted-foreground">{stat.label}</p><p className="font-display text-3xl mt-2">{stat.value ?? "—"}</p></div>)}
+                </section>
+                {queryError ? <div role="alert" className="border border-red-200 bg-red-50 p-4 mb-5 text-sm text-red-800">{queryError}<button className="ml-3 underline" onClick={() => handleDataMutation()}>Retry</button></div> : null}
+                {statsError ? <p role="status" className="text-sm text-primary mb-5">{statsError}</p> : null}
+                <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+                    <label className="relative flex-1 min-w-0 max-w-xl"><span className="sr-only">Search sources and personal notes</span><Search size={17} className="absolute left-3 top-3.5 text-muted-foreground" /><input type="search" value={filters.searchQuery} onChange={e => { setCurrentPage(1); setFilters(f => ({ ...f, searchQuery: e.target.value })) }} placeholder="Search sources, ideas, and notes..." className="w-full border border-border rounded-sm bg-card pl-10 pr-3 py-3 text-sm" /></label>
+                    {hasActiveFilters ? <button className="text-xs underline underline-offset-4" onClick={() => { setCurrentPage(1); setShowLowQuality(false); setFilters({ searchQuery: "", minQualityScore: 0, selectedTags: [], sourceFilter: "all" }) }}>Clear filters</button> : null}
+                    <p role="status" className="desk-label text-muted-foreground">{isRefreshing ? "Updating sources..." : "Read / Interpret / Annotate"}</p>
                 </div>
+                <section aria-label="Saved sources" aria-busy={isRefreshing}>
+                    {pagination.total === 0 && !queryError ? <div className="border-y border-border py-16 max-w-2xl"><BookOpen size={28} className="text-primary mb-6" /><h2 className="text-3xl">{hasActiveFilters ? "No sources in this view." : "Begin with something worth reading."}</h2><p className="text-muted-foreground leading-7 mt-4">{hasActiveFilters ? "Try a different topic, score threshold, or search phrase." : "Save an article, a thread, or a video. Keep the source, distill the ideas, and add your own interpretation."}</p>{!hasActiveFilters ? <button onClick={() => setIsModalOpen(true)} className="desk-link desk-link-primary mt-6">Add your first source <Plus size={16} /></button> : null}</div> : entries.map(entry => <KnowledgeCard key={entry.id} entry={entry} onUpdate={handleDataMutation} searchQuery={filters.searchQuery} />)}
+                </section>
+                {pagination.totalPages > 1 ? <nav aria-label="Source pagination" className="flex items-center justify-between gap-3 border-t border-border py-6 mt-6"><button className="desk-link disabled:opacity-40" onClick={() => setCurrentPage(Math.max(pagination.page - 1, 1))} disabled={pagination.page <= 1 || isRefreshing}>Previous</button><span className="desk-label">{pagination.page} / {pagination.totalPages}</span><button className="desk-link disabled:opacity-40" onClick={() => setCurrentPage(pagination.page + 1)} disabled={!pagination.hasMore || isRefreshing}>Next</button></nav> : null}
+                {dashboardStats ? <details className="border-t border-border mt-10 py-5 text-sm text-muted-foreground"><summary className="cursor-pointer desk-label">Collection composition</summary><div className="flex flex-wrap gap-x-7 gap-y-3 mt-5"><span>Threads: {dashboardStats.sourceBreakdown.twitter}</span><span>Articles: {dashboardStats.sourceBreakdown.blog}</span><span>Video: {dashboardStats.sourceBreakdown.youtube}</span><span>Other: {dashboardStats.sourceBreakdown.other}</span></div><p className="mt-4">Model score bands: high {dashboardStats.qualityBands.high}, medium {dashboardStats.qualityBands.medium}, low {dashboardStats.qualityBands.low}</p><div className="flex flex-wrap gap-2 mt-4">{dashboardStats.topTags.map(item => <button key={item.tag} className="source-tag" onClick={() => toggleTag(item.tag)}>{item.tag} / {item.count}</button>)}</div></details> : null}
             </main>
-
             <IngestionModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onSuccess={handleDataMutation} />
-            <ContradictionModal
-                isOpen={isContradictionModalOpen}
-                onClose={() => {
-                    setIsContradictionModalOpen(false)
-                    setAllEntriesForContradictions([])
-                }}
-                onAnalyzed={handleDataMutation}
-                entries={allEntriesForContradictions}
-            />
+            <ContradictionModal isOpen={isContradictionModalOpen} onClose={() => { setIsContradictionModalOpen(false); setAllEntriesForContradictions([]) }} onAnalyzed={handleDataMutation} entries={allEntriesForContradictions} />
         </div>
     )
 }

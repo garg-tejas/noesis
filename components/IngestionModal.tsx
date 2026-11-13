@@ -188,14 +188,15 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="flex items-center justify-between p-6 border-b border-gray-100">
-          <h2 className="text-xl font-semibold text-gray-800 flex items-center gap-2">
+      <div role="dialog" aria-modal="true" aria-labelledby="ingestion-title" className="bg-card rounded-sm shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="flex items-center justify-between p-6 border-b border-border">
+          <h2 id="ingestion-title" className="text-xl font-semibold text-gray-800 flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-brand-600" />
-            Curate New Knowledge
+            Add a source
           </h2>
           <button
             onClick={handleClose}
+            aria-label="Close add source"
             className="text-gray-400 hover:text-gray-600 transition-colors"
           >
             <X className="w-5 h-5" />
@@ -204,7 +205,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
 
         <div className="p-6 overflow-y-auto">
           {error && (
-            <div className="mb-4 p-4 bg-red-50 border border-red-100 rounded-lg flex items-start gap-3 text-red-700">
+            <div className="mb-4 p-4 bg-red-50 border border-red-100 rounded-sm flex items-start gap-3 text-red-700">
               <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
               <p className="text-sm">{error}</p>
             </div>
@@ -215,14 +216,14 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Source Type
               </label>
-              <div className="flex bg-gray-100 p-1 rounded-lg">
+              <div className="flex bg-muted p-1 rounded-sm">
                 {(["twitter", "blog", "substack", "youtube"] as SourceType[]).map(
                   (type) => (
                     <button
                       key={type}
                       type="button"
                       onClick={() => handleSourceTypeChange(type)}
-                      className={`flex-1 py-1.5 text-sm font-medium rounded-md transition-all ${
+                      className={`flex-1 py-1.5 text-sm font-medium rounded-sm transition-all ${
                         sourceType === type
                           ? "bg-white text-gray-900 shadow-sm"
                           : "text-gray-500 hover:text-gray-700"
@@ -252,13 +253,13 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                       setFetchStatus("idle");
                     }}
                     placeholder="https://example.substack.com/p/your-post"
-                    className="flex-1 px-3 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
+                    className="flex-1 px-3 py-2 border border-border rounded-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
                   />
                   <button
                     type="button"
                     onClick={handleFetchSubstack}
                     disabled={isFetching || !url.trim()}
-                    className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                    className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-sm shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     {isFetching ? (
                       <>
@@ -298,12 +299,12 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                     placeholder={
                       isYouTube ? "https://youtube.com/watch?v=..." : "https://..."
                     }
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
+                    className="w-full px-3 py-2 border border-border rounded-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
                     required={isYouTube}
                   />
                   {isYouTube && (
                     <p className="mt-1 text-xs text-gray-500">
-                      We'll process the video directly from YouTube
+                      We&apos;ll process the video directly from YouTube
                     </p>
                   )}
                 </div>
@@ -320,7 +321,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                       placeholder={
                         sourceType === "twitter" ? "@username" : "Author Name"
                       }
-                      className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
+                      className="w-full px-3 py-2 border border-border rounded-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
                     />
                   </div>
                 )}
@@ -337,7 +338,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                   value={author}
                   onChange={(e) => setAuthor(e.target.value)}
                   placeholder="Channel name"
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
+                  className="w-full px-3 py-2 border border-border rounded-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
                 />
               </div>
             )}
@@ -353,7 +354,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                   value={author}
                   onChange={(e) => setAuthor(e.target.value)}
                   placeholder="Auto-filled from post"
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
+                  className="w-full px-3 py-2 border border-border rounded-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
                 />
               </div>
             )}
@@ -382,7 +383,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                       : "Paste the raw text content here..."
                   }
                   rows={8}
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all resize-none font-mono text-sm"
+                  className="w-full px-3 py-2 border border-border rounded-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all resize-none font-mono text-sm"
                   required={!isYouTube}
                 />
               </div>
@@ -390,11 +391,12 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
           </form>
         </div>
 
-        <div className="p-6 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
+        <div className="p-6 border-t border-border bg-gray-50 flex justify-end gap-3">
           <button
             type="button"
             onClick={handleClose}
-            className="px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-200 rounded-lg transition-colors"
+            aria-label="Close add source"
+            className="px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-200 rounded-sm transition-colors"
           >
             Cancel
           </button>
@@ -402,7 +404,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
             type="submit"
             form="ingest-form"
             disabled={isSubmitDisabled}
-            className="flex items-center gap-2 px-6 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex items-center gap-2 px-6 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-sm shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isProcessing ? (
               <>

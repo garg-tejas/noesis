@@ -1,131 +1,59 @@
-import { Sparkles, Search, GitCompareArrows, Zap, Shield, Brain, BookOpen, Lightbulb } from "lucide-react"
-import dynamic from "next/dynamic"
-import { BrainCircuitIcon } from "@/components/BrainCircuitIcon"
-import { Button } from "@/components/ui/button"
 import Link from "next/link"
+import { ArrowRight, BookOpen, GitCompareArrows, Search } from "lucide-react"
 import { LandingAuthNav } from "@/components/landing/LandingAuthNav"
-
-const LandingBelowFold = dynamic(() => import("@/components/landing/LandingBelowFold"), {
-  loading: () => <div className="min-h-[40vh] bg-muted/20 animate-pulse" aria-hidden />,
-})
-
 export default function Page() {
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <nav className="border-b-4 border-foreground sticky top-0 z-50 bg-background">
-        <div className="max-w-7xl mx-auto px-6 lg:px-8">
-          <div className="flex justify-between items-center h-20">
-            <div className="flex items-center gap-3">
-              <BrainCircuitIcon className="w-8 h-8 text-primary" />
-              <span className="font-display text-2xl font-bold tracking-tight">Noesis</span>
+    <div>
+      <header className="border-b border-border px-6 md:px-12">
+        <nav aria-label="Main navigation" className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4 py-6">
+          <Link href="/" className="font-display text-3xl tracking-tight">Noesis<span className="text-primary">.</span></Link>
+          <LandingAuthNav />
+        </nav>
+      </header>
+      <main>
+        <section className="max-w-6xl mx-auto px-6 md:px-12 py-16 md:py-24 grid lg:grid-cols-[1.3fr_1fr] gap-16 items-start">
+          <div>
+            <p className="desk-label text-primary mb-7">A personal research desk</p>
+            <h1 className="text-6xl md:text-8xl leading-[1.02] max-w-2xl">Keep the source.<br /><span className="italic text-primary">Develop the idea.</span></h1>
+            <p className="text-lg leading-relaxed text-muted-foreground max-w-lg mt-8">A place for what you read, what you think, and where the two disagree. Turn saved articles, threads, and videos into a library you can return to.</p>
+            <div className="flex flex-wrap gap-3 mt-9">
+              <Link href="/auth/sign-up" className="desk-link desk-link-primary">Build your library <ArrowRight size={16} /></Link>
+              <Link href="#method" className="desk-link">Explore the method</Link>
             </div>
-            <LandingAuthNav />
+            <p className="desk-label text-muted-foreground mt-10">Collect / Distill / Compare / Reconsider</p>
           </div>
-        </div>
-      </nav>
-
-      {/* Asymmetric Hero Section - Editorial Style */}
-      <section className="relative overflow-hidden pt-16 pb-24 px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto">
-          <div className="grid lg:grid-cols-12 gap-12 items-center">
-            <div className="lg:col-span-7 animate-slide-in-right">
-              <div className="inline-block mb-6">
-                <div className="px-4 py-2 bg-secondary/10 border-2 border-secondary font-mono text-xs font-bold text-secondary uppercase tracking-wider">
-                  AI Knowledge Curation
-                </div>
-              </div>
-
-              <h1 className="font-display text-6xl md:text-8xl font-bold mb-8 leading-[0.95] tracking-tight">
-                Extract{" "}
-                <span className="relative inline-block">
-                  <span className="relative z-10">Signal</span>
-                  <span className="absolute bottom-2 left-0 w-full h-4 bg-primary/30 -rotate-1"></span>
-                </span>
-                <br />
-                From Digital
-                <br />
-                <span className="text-primary">Noise</span>
-              </h1>
-
-              <p className="text-xl md:text-2xl text-foreground/70 mb-10 max-w-xl leading-relaxed font-medium">
-                Transform tweets, articles, and videos into a{" "}
-                <span className="text-primary font-bold">searchable curation layer</span> that surfaces what matters and
-                flags tensions before they compound.
-              </p>
-
-              <div className="flex flex-col sm:flex-row gap-4 mb-12">
-                <Link href="/auth/sign-up">
-                  <Button
-                    size="lg"
-                    className="bg-primary hover:bg-primary/90 text-white font-bold text-lg px-8 py-7 h-auto border-2 border-foreground shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] hover:shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] transition-all active:shadow-none active:translate-x-[3px] active:translate-y-[3px]"
-                  >
-                    Start Curating Free
-                    <Sparkles className="w-5 h-5 ml-2" />
-                  </Button>
-                </Link>
-                <Link href="/auth/login">
-                  <Button
-                    size="lg"
-                    variant="outline"
-                    className="text-lg px-8 py-7 h-auto border-2 border-foreground font-bold hover:bg-foreground hover:text-background transition-all"
-                  >
-                    Sign in
-                  </Button>
-                </Link>
-              </div>
-
-              <div className="flex flex-wrap gap-3">
-                <div className="px-4 py-2 bg-background border-2 border-foreground font-mono text-sm font-bold shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
-                  <Zap className="w-4 h-4 inline mr-2 text-primary" />
-                  AI-Powered
-                </div>
-                <div className="px-4 py-2 bg-background border-2 border-foreground font-mono text-sm font-bold shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
-                  <Shield className="w-4 h-4 inline mr-2 text-secondary" />
-                  100% Private
-                </div>
-                <div className="px-4 py-2 bg-background border-2 border-foreground font-mono text-sm font-bold shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
-                  <Brain className="w-4 h-4 inline mr-2 text-accent" />
-                  Contradiction Intelligence
-                </div>
-              </div>
+          <aside className="border-y border-foreground pt-5 pb-7 mt-2" aria-label="How Noesis organizes research">
+            <p className="desk-label text-muted-foreground mb-6">The reading desk / A working method</p>
+            <div className="border-b border-border pb-7">
+              <span className="desk-label text-primary">01 — Source</span>
+              <h2 className="text-3xl mt-3 mb-3">Start with the original.</h2>
+              <p className="text-sm leading-7 text-muted-foreground">Keep source links and available text alongside generated summaries. Your notes stay separate from the machine’s interpretation.</p>
             </div>
-
-            <div className="lg:col-span-5 animate-slide-in-bottom">
-              <div className="relative">
-                <div className="absolute -inset-4 bg-gradient-to-br from-primary/20 via-secondary/20 to-accent/20 blur-3xl opacity-60 animate-float"></div>
-
-                <div className="relative space-y-4">
-                  <div className="bg-card border-4 border-foreground p-6 shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] transform rotate-2">
-                    <div className="flex items-start justify-between mb-4">
-                      <div className="w-12 h-12 bg-primary flex items-center justify-center border-2 border-foreground font-display font-bold text-2xl">
-                        87
-                      </div>
-                      <div className="px-3 py-1 bg-secondary text-white font-mono text-xs font-bold border-2 border-foreground">
-                        CURATED
-                      </div>
-                    </div>
-                    <h4 className="font-display font-bold text-lg mb-2">Quality-Scored Knowledge</h4>
-                    <p className="text-sm text-foreground/70">Every entry gets an AI quality score. Focus on signal, ignore noise.</p>
-                  </div>
-
-                  <div className="bg-card border-4 border-foreground p-6 shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] transform -rotate-1">
-                    <div className="flex items-center gap-2 mb-3">
-                      <GitCompareArrows className="w-5 h-5 text-accent" />
-                      <span className="font-mono text-xs font-bold uppercase tracking-wider">Tension Detected</span>
-                    </div>
-                    <p className="text-sm text-foreground/80 font-medium">AI detects conflicting ideas across your knowledge base automatically.</p>
-                  </div>
-                </div>
-              </div>
+            <div className="border-b border-border py-7">
+              <span className="desk-label text-primary">02 — Interpretation</span>
+              <h2 className="text-3xl mt-3 mb-3">Find the useful thread.</h2>
+              <p className="text-sm leading-7 text-muted-foreground">Read distilled ideas, organize by topic, and capture what the source makes you think.</p>
+            </div>
+            <div className="pt-7">
+              <span className="desk-label text-primary">03 — Review</span>
+              <h2 className="text-3xl mt-3 mb-3">Put claims side by side.</h2>
+              <p className="text-sm leading-7 text-muted-foreground">Inspect proposed tensions with matched source passages and explicit scan coverage. A prompt to investigate, never a final verdict.</p>
+            </div>
+          </aside>
+        </section>
+        <section id="method" className="bg-[#101720] text-[#f5f3ed] px-6 md:px-12 py-16 md:py-20">
+          <div className="max-w-6xl mx-auto">
+            <div className="flex flex-wrap justify-between gap-6 items-end border-b border-white/20 pb-9 mb-10">
+              <h2 className="text-4xl md:text-5xl max-w-xl">A library with room<br />to change your mind.</h2>
+              <p className="desk-label text-[#a4c3ff]">Designed for deliberate reading</p>
+            </div>
+            <div className="grid md:grid-cols-3 gap-10">
+              {[{ Icon: BookOpen, title: "Your source index", text: "Collect source material, then revisit its core ideas and context. Generated quality scores are filtering aids, not measures of truth." }, { Icon: Search, title: "A retrievable memory", text: "Search saved material and personal notes. Narrow your library by source, topic, or a quality threshold without losing the original." }, { Icon: GitCompareArrows, title: "An evidence review", text: "Compare shared-topic sources, read matched passages, and download a review packet. Missing text and unchecked pairs stay visible." }].map(({ Icon, title, text }) => <article key={title}><Icon size={23} className="text-[#a4c3ff] mb-6" /><h3 className="text-2xl mb-4">{title}</h3><p className="text-sm leading-7 text-[#b9c3ce]">{text}</p></article>)}
             </div>
           </div>
-        </div>
-
-        <div className="absolute top-1/4 right-0 w-64 h-64 bg-primary/5 rounded-full blur-3xl"></div>
-        <div className="absolute bottom-1/4 left-0 w-96 h-96 bg-secondary/5 rounded-full blur-3xl"></div>
-      </section>
-
-      <LandingBelowFold />
+        </section>
+      </main>
+      <footer className="max-w-6xl mx-auto px-6 md:px-12 py-8 flex flex-wrap justify-between gap-4 text-sm text-muted-foreground"><span className="font-display text-xl text-foreground">Noesis.</span><span>Read closely. Keep questioning.</span><Link href="/auth/login" className="underline underline-offset-4">Return to your desk</Link></footer>
     </div>
   )
 }

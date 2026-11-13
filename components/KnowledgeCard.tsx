@@ -6,17 +6,11 @@ import type { KnowledgeEntry } from "../types"
 import {
   ExternalLink,
   Trash2,
-  Twitter,
-  BookOpen,
-  Youtube,
   ChevronDown,
   ChevronUp,
   Star,
-  Zap,
-  Tag,
   PenLine,
   Save,
-  AlertTriangle,
 } from "lucide-react"
 import { toggleFavorite, deleteEntry, updateEntry } from "../services/storageService"
 
@@ -24,16 +18,27 @@ interface KnowledgeCardProps {
   entry: KnowledgeEntry
   onUpdate: () => void
   searchQuery?: string
+  readOnly?: boolean
 }
 
-const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, searchQuery }) => {
+// Keep server and first client render identical regardless of host/browser locale.
+const sourceDateFormatter = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+})
+
+const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, searchQuery, readOnly = false }) => {
   const [isExpanded, setIsExpanded] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [noteText, setNoteText] = useState(entry.userNotes || "")
   const [isNoteDirty, setIsNoteDirty] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   const { distilled } = entry
   const isLowQuality = distilled.quality_score < 40
+  const createdDate = new Date(entry.createdAt)
+  const hasCreatedDate = Number.isFinite(createdDate.getTime())
+  const createdDateIso = hasCreatedDate ? createdDate.toISOString() : undefined
+  const createdDateLabel = hasCreatedDate ? sourceDateFormatter.format(createdDate) : "Date not recorded"
 
   // Auto-resize textarea
   useEffect(() => {
@@ -45,37 +50,42 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
 
   const handleFavorite = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
+    setActionError(null)
+    if (readOnly) return
     try {
       await toggleFavorite(entry.id)
       onUpdate()
     } catch (error) {
-      console.error("Failed to toggle favorite:", error)
+      setActionError("Could not update the favorite. Please try again.")
     }
-  }, [entry.id, onUpdate])
+  }, [entry.id, onUpdate, readOnly])
 
   const handleDelete = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
+    setActionError(null)
+    if (readOnly) return
     if (confirm("Are you sure you want to delete this insight?")) {
       try {
         await deleteEntry(entry.id)
         onUpdate()
       } catch (error) {
-        console.error("Failed to delete entry:", error)
+        setActionError("Could not delete this source. Please try again.")
       }
     }
-  }, [entry.id, onUpdate])
+  }, [entry.id, onUpdate, readOnly])
 
   const handleSaveNote = useCallback(async () => {
-    if (isNoteDirty) {
+    if (!readOnly && isNoteDirty) {
+      setActionError(null)
       try {
         await updateEntry(entry.id, { userNotes: noteText })
         setIsNoteDirty(false)
         onUpdate()
       } catch (error) {
-        console.error("Failed to save note:", error)
+        setActionError("Could not save your note. Your text is still here; please retry.")
       }
     }
-  }, [entry.id, isNoteDirty, noteText, onUpdate])
+  }, [entry.id, isNoteDirty, noteText, onUpdate, readOnly])
 
   const handleNoteChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setNoteText(e.target.value)
@@ -84,6 +94,7 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
 
   const handleBadgeClick = useCallback((e: React.MouseEvent) => {
     e.stopPropagation()
+    setActionError(null)
     setIsExpanded(true)
     // Small delay to allow render before focusing
     setTimeout(() => {
@@ -92,228 +103,40 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
     }, 100)
   }, [])
 
-  const qualityColor =
-    distilled.quality_score >= 80
-      ? "bg-primary/20 text-primary border-primary/40"
-      : distilled.quality_score >= 50
-        ? "bg-accent/20 text-accent border-accent/40"
-        : "bg-destructive/20 text-destructive border-destructive/40"
-
-  const isNoteMatch = searchQuery && noteText.toLowerCase().includes(searchQuery.toLowerCase())
+  const isNoteMatch = Boolean(searchQuery && noteText.toLowerCase().includes(searchQuery.toLowerCase()))
+  const sourceLabel = entry.sourceType === "twitter" ? "Thread / X" : entry.sourceType === "youtube" ? "Video" : entry.sourceType === "substack" ? "Substack" : entry.sourceType === "blog" ? "Article" : "Source"
 
   return (
-    <div
-      className={`group relative bg-card border-4 border-foreground shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] hover:shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:translate-x-[3px] hover:translate-y-[3px] transition-all duration-150 overflow-hidden flex flex-col ${isLowQuality ? "border-destructive bg-destructive/5" : ""
-        }`}
-    >
-      {/* Neo-brutalist Header */}
-      <div className="p-6 flex items-start gap-4">
-        {/* Quality Score - Bold Box */}
-        <div
-          className={`flex-shrink-0 w-16 h-16 border-3 border-foreground flex flex-col items-center justify-center ${qualityColor} font-display font-bold`}
-        >
-          <span className="text-2xl leading-none">{Math.round(distilled.quality_score)}</span>
-          <span className="text-[9px] uppercase tracking-wider opacity-80 font-mono font-bold">SCORE</span>
-        </div>
-
-        <div className="flex-grow min-w-0">
-          <div className="flex items-center gap-2 mb-3 flex-wrap">
-            {isLowQuality && (
-              <span className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold font-mono uppercase bg-destructive text-white border-2 border-foreground shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
-                <AlertTriangle className="w-3 h-3" /> LOW SIGNAL
-              </span>
-            )}
-            {entry.sourceType === "twitter" ? (
-              <span className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold font-mono uppercase bg-[oklch(0.6_0.24_295)] text-white border-2 border-foreground shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
-                <Twitter className="w-3 h-3" /> TWITTER
-              </span>
-            ) : entry.sourceType === "youtube" ? (
-              <span className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold font-mono uppercase bg-destructive text-white border-2 border-foreground shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
-                <Youtube className="w-3 h-3" /> YOUTUBE
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold font-mono uppercase bg-secondary text-white border-2 border-foreground shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
-                <BookOpen className="w-3 h-3" /> BLOG
-              </span>
-            )}
-            <span className="text-xs text-muted-foreground font-mono font-bold uppercase tracking-wide">
-              {entry.author} • {new Date(entry.createdAt).toLocaleDateString()}
-            </span>
-          </div>
-
-          <h3 className="font-display text-xl font-bold leading-tight line-clamp-2 mb-3">
-            {distilled.core_ideas[0] || "No core ideas found"}
-          </h3>
-
-          <div className="flex flex-wrap gap-2">
-            {distilled.tags.slice(0, 3).map((tag) => (
-              <span
-                key={tag}
-                className="inline-flex items-center text-xs font-mono font-bold bg-muted px-2 py-1 border-2 border-foreground"
-              >
-                <Tag className="w-3 h-3 mr-1" />
-                {tag}
-              </span>
-            ))}
-            {entry.userNotes ? (
-              <button
-                onClick={handleBadgeClick}
-                className={`inline-flex items-center text-xs font-mono font-bold px-2 py-1 border-2 border-foreground transition-all ${isNoteMatch
-                  ? "bg-primary text-white shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]"
-                  : "bg-accent/20 text-accent hover:bg-accent/30"
-                  }`}
-              >
-                <PenLine className="w-3 h-3 mr-1" /> NOTE
-              </button>
-            ) : null}
+    <article className="source-card">
+      <div className="source-card-summary">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <p className="desk-label text-muted-foreground flex flex-wrap gap-x-3 gap-y-1"><span className="text-primary">{sourceLabel}</span><span>{entry.author || "Author not recorded"}</span><time dateTime={createdDateIso} title={createdDateIso ? `${createdDateIso} (UTC)` : undefined}>{createdDateLabel}</time></p>
+          <div className="source-card-actions">
+            <button type="button" aria-label={entry.isFavorite ? "Remove from favorites" : "Save to favorites"} aria-pressed={entry.isFavorite} onClick={handleFavorite} disabled={readOnly} className={entry.isFavorite ? "text-primary" : "text-muted-foreground"}><Star size={15} fill={entry.isFavorite ? "currentColor" : "none"} /></button>
+            {entry.originalUrl ? <a href={entry.originalUrl} target="_blank" rel="noreferrer" aria-label="Open original source in a new tab"><ExternalLink size={15} /></a> : null}
+            <button type="button" onClick={handleDelete} disabled={readOnly} aria-label="Delete this source" className="text-muted-foreground hover:text-destructive"><Trash2 size={15} /></button>
           </div>
         </div>
-
-        <div className="flex flex-col gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-          <button
-            onClick={handleFavorite}
-            className={`p-2 border-2 border-foreground hover:bg-primary hover:text-white transition-all shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:shadow-none hover:translate-x-[2px] hover:translate-y-[2px] ${entry.isFavorite ? "bg-primary text-white" : "bg-card"
-              }`}
-          >
-            <Star className={`w-4 h-4 ${entry.isFavorite ? "fill-current" : ""}`} />
-          </button>
-          {entry.originalUrl && (
-            <a
-              href={entry.originalUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="p-2 border-2 border-foreground bg-card hover:bg-secondary hover:text-white transition-all shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:shadow-none hover:translate-x-[2px] hover:translate-y-[2px]"
-            >
-              <ExternalLink className="w-4 h-4" />
-            </a>
-          )}
-          <button
-            onClick={handleDelete}
-            className="p-2 border-2 border-foreground bg-card hover:bg-destructive hover:text-white transition-all shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:shadow-none hover:translate-x-[2px] hover:translate-y-[2px]"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
+        <h3 className="max-w-3xl">{distilled.core_ideas[0] || "Untitled source"}</h3>
+        <p className="text-sm leading-7 text-muted-foreground mt-3 max-w-3xl line-clamp-2">{distilled.context || "No distilled context available."}</p>
+        <div className="flex flex-wrap items-center justify-between gap-4 mt-5">
+          <div className="flex flex-wrap items-center gap-2">{distilled.tags.slice(0, 5).map(tag => <span key={tag} className="source-tag">{tag}</span>)}{entry.userNotes ? <button type="button" onClick={handleBadgeClick} className={`source-tag inline-flex items-center gap-1 ${isNoteMatch ? "bg-primary text-white" : "text-primary"}`}><PenLine size={12} />Your notes</button> : null}</div>
+          <span className={`desk-label ${isLowQuality ? "text-destructive" : "text-muted-foreground"}`} title="Model-generated filtering score; does not verify source accuracy">Model score {Math.round(distilled.quality_score)}/100{isLowQuality ? " / low" : ""}</span>
         </div>
       </div>
-
-      {/* Actionables Highlight - Neo-brutalist */}
-      {distilled.actionables.length > 0 ? (
-        <div className="px-6 pb-6">
-          <div className="flex items-start gap-3 bg-accent/10 border-2 border-accent/40 p-4">
-            <Zap className="w-5 h-5 text-accent flex-shrink-0 mt-0.5" />
-            <p className="text-sm font-medium line-clamp-2">{distilled.actionables[0]}</p>
-          </div>
+      {actionError ? <p role="alert" className="px-6 pb-4 text-sm text-destructive">{actionError}</p> : null}
+      <button type="button" onClick={() => setIsExpanded(!isExpanded)} aria-expanded={isExpanded} aria-controls={`source-details-${entry.id}`} className="flex items-center justify-between gap-3 w-full border-t border-border px-6 py-3 text-xs font-medium text-muted-foreground hover:bg-muted/50"><span>{isExpanded ? "Close reading notes" : "Open source, ideas & notes"}</span>{isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</button>
+      {isExpanded ? <div id={`source-details-${entry.id}`} className="source-card-details">
+        <div className="space-y-7">
+          <section><h4 className="desk-label !font-mono text-primary mb-3">Context</h4><p className="text-muted-foreground mb-6">{distilled.context || "No context was returned."}</p><h4 className="desk-label !font-mono text-primary mb-3">Machine interpretation / Core ideas</h4><ol className="space-y-3">{distilled.core_ideas.map((idea, index) => <li key={index} className="flex gap-4"><span className="font-mono text-xs text-muted-foreground mt-1">{String(index + 1).padStart(2, "0")}</span><span>{idea}</span></li>)}</ol></section>
+          {distilled.actionables.length ? <section className="border-t border-border pt-5"><h4 className="desk-label !font-mono text-primary mb-3">Suggested next steps</h4><ul className="list-disc pl-4 space-y-2">{distilled.actionables.map((action, index) => <li key={index}>{action}</li>)}</ul></section> : null}
+          <details className="border-t border-border pt-4"><summary className="desk-label cursor-pointer">Stored source text</summary><p className="whitespace-pre-wrap break-words text-muted-foreground mt-4 max-h-80 overflow-y-auto">{entry.rawText || "No source text is stored for this entry. Open the original link to inspect it."}</p></details>
         </div>
-      ) : null}
-
-      {/* Expand/Collapse Toggle - Bold */}
-      <button
-        onClick={() => setIsExpanded(!isExpanded)}
-        className="w-full py-3 bg-foreground text-background hover:bg-primary transition-colors border-t-4 border-foreground flex items-center justify-center font-mono text-xs font-bold uppercase tracking-wider gap-2"
-      >
-        {isExpanded ? (
-          <>
-            COLLAPSE <ChevronUp className="w-4 h-4" />
-          </>
-        ) : (
-          <>
-            FULL DETAILS <ChevronDown className="w-4 h-4" />
-          </>
-        )}
-      </button>
-
-      {/* Expanded Content - Editorial */}
-      {isExpanded ? (
-        <div className="p-6 border-t-4 border-foreground bg-muted/30 space-y-6 text-sm animate-slide-in-bottom">
-          <div className="space-y-2">
-            <h4 className="font-display font-bold text-sm uppercase tracking-wider border-b-2 border-foreground pb-1">
-              Context
-            </h4>
-            <p className="text-foreground/80 leading-relaxed">{distilled.context}</p>
-          </div>
-
-          <div className="space-y-3">
-            <h4 className="font-display font-bold text-sm uppercase tracking-wider border-b-2 border-foreground pb-1">
-              Core Ideas
-            </h4>
-            <ul className="space-y-2">
-              {distilled.core_ideas.map((idea, idx) => (
-                <li key={idx} className="flex items-start gap-3 bg-card border-2 border-foreground p-3">
-                  <span className="flex items-center justify-center w-6 h-6 bg-primary text-white font-display font-bold text-sm flex-shrink-0">
-                    {idx + 1}
-                  </span>
-                  <span className="text-foreground/90">{idea}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="space-y-3">
-            <h4 className="font-display font-bold text-sm uppercase tracking-wider border-b-2 border-accent pb-1 text-accent flex items-center gap-2">
-              <Zap className="w-4 h-4" /> Actionables
-            </h4>
-            <ul className="space-y-2">
-              {distilled.actionables.map((action, idx) => (
-                <li
-                  key={idx}
-                  className="flex items-start gap-3 bg-accent/10 border-2 border-accent/40 p-3 hover:bg-accent/20 transition-colors"
-                >
-                  <span className="flex items-center justify-center w-6 h-6 bg-accent text-white font-display font-bold text-sm flex-shrink-0">
-                    {idx + 1}
-                  </span>
-                  <span className="text-foreground/90 font-medium">{action}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* User Notes Section - Warm Accent */}
-          <div
-            className={`space-y-2 pt-4 border-t-4 border-foreground ${isNoteMatch ? "bg-primary/10 -mx-6 px-6 py-4" : ""
-              }`}
-          >
-            <div className="flex items-center justify-between">
-              <h4 className="font-display font-bold text-sm uppercase tracking-wider flex items-center gap-2 text-primary">
-                <PenLine className="w-4 h-4" /> My Notes
-              </h4>
-              {isNoteDirty && (
-                <span className="text-xs text-accent font-mono font-bold animate-pulse">UNSAVED</span>
-              )}
-            </div>
-            <div className="relative">
-              <textarea
-                ref={textareaRef}
-                value={noteText}
-                onChange={handleNoteChange}
-                placeholder="Add your thoughts, connections, or reflections..."
-                className={`w-full min-h-[120px] p-4 border-2 bg-card focus:bg-background focus:ring-4 focus:ring-primary/20 focus:border-primary outline-none text-sm resize-none overflow-hidden transition-all ${isNoteMatch ? "border-primary ring-4 ring-primary/20" : "border-foreground/20"
-                  }`}
-                onBlur={handleSaveNote}
-              />
-              {isNoteDirty && (
-                <button
-                  onClick={handleSaveNote}
-                  className="absolute bottom-3 right-3 p-2 bg-primary text-white border-2 border-foreground shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:shadow-none hover:translate-x-[2px] hover:translate-y-[2px] transition-all"
-                  title="Save Note"
-                >
-                  <Save className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="pt-2">
-            <h4 className="font-display font-bold text-sm uppercase tracking-wider mb-2">Raw Text</h4>
-            <div className="text-xs text-muted-foreground bg-muted p-3 border-2 border-foreground/10 font-mono truncate">
-              {entry.rawText?.substring(0, 150)}...
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </div>
+        <section className="border-t md:border-t-0 md:border-l border-border pt-5 md:pt-0 md:pl-7"><div className="flex justify-between items-center gap-3 mb-3"><label htmlFor={`notes-${entry.id}`} className="desk-label text-primary">Your interpretation</label>{isNoteDirty ? <span className="text-xs text-primary">Unsaved</span> : <span className="text-xs text-muted-foreground">Notes</span>}</div><textarea id={`notes-${entry.id}`} ref={textareaRef} value={noteText} readOnly={readOnly} onChange={handleNoteChange} onBlur={handleSaveNote} placeholder="What do you agree with? What needs another source?" className={`w-full min-h-40 p-3 text-sm leading-7 border rounded-sm bg-background resize-y ${isNoteMatch ? "border-primary" : "border-border"}`} /><p className="text-xs text-muted-foreground mt-2">{readOnly ? "Read-only component preview. No notes are saved." : "Saves when you leave the field."}</p>{isNoteDirty ? <button type="button" onClick={handleSaveNote} className="desk-link mt-3"><Save size={14} />Save note</button> : null}</section>
+      </div> : null}
+    </article>
   )
 })
 
 KnowledgeCard.displayName = "KnowledgeCard"
-
 export default KnowledgeCard

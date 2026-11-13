@@ -3,7 +3,7 @@ import type { Metadata } from "next"
 import { Fraunces, Manrope } from "next/font/google"
 import "./globals.css"
 
-// Distinctive typography system - editorial meets brutalist
+// Editorial display type paired with a quiet, readable interface face
 const fraunces = Fraunces({
   subsets: ["latin"],
   variable: "--font-display",
@@ -17,8 +17,8 @@ const manrope = Manrope({
 })
 
 export const metadata: Metadata = {
-  title: "Noesis - Knowledge Distiller",
-  description: "Personal Knowledge Distiller - Transform tweets and blog posts into distilled insights",
+  title: "Noesis | Your research desk",
+  description: "A personal reading library for source material, distilled ideas, notes, and evidence-led source comparisons.",
   icons: {
     icon: [
       { url: "/favicon.svg", type: "image/svg+xml" },

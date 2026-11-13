@@ -1,11 +1,14 @@
 "use client"
 
 import type React from "react"
-import { useEffect, useState } from "react"
-import { X, Loader2, GitCompareArrows, ExternalLink, AlertTriangle } from "lucide-react"
-import type { KnowledgeEntry, Contradiction } from "../types"
+import { SourceComparisonEvidence } from "@/components/SourceComparisonEvidence"
+import { useEffect, useRef, useState } from "react"
+import { X, Loader2, GitCompareArrows, AlertTriangle } from "lucide-react"
+import type { KnowledgeEntry, Contradiction, ContradictionCoverage } from "../types"
 import { ApiClientError, toApiClientError, toUserFacingErrorMessage } from "@/lib/api/client-errors"
 import { useRouter } from "next/navigation"
+import { contradictionRequestKey, scheduleAbortableRequest } from "@/lib/request-lifecycle"
+import type { ContradictionReview } from "@/lib/contradiction-evidence"
 
 interface ContradictionModalProps {
   isOpen: boolean
@@ -14,101 +17,161 @@ interface ContradictionModalProps {
   onAnalyzed?: () => void
 }
 
-const ContradictionModal: React.FC<ContradictionModalProps> = ({ isOpen, onClose, entries, onAnalyzed }) => {
+const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClose, entries, onAnalyzed }) => {
   const router = useRouter()
+  const canCompare = new Set(entries.map((entry) => entry.id)).size >= 2
   const [contradictions, setContradictions] = useState<Contradiction[]>([])
-  const [loading, setLoading] = useState(false)
+  const [coverage, setCoverage] = useState<ContradictionCoverage | null>(null)
+  const [review, setReview] = useState<ContradictionReview | null>(null)
+  const [loading, setLoading] = useState(canCompare)
   const [analyzed, setAnalyzed] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [dataVersion, setDataVersion] = useState(0)
+  const [error, setError] = useState<string | null>(canCompare ? null : "At least two entries are required for a comparison.")
+  const onAnalyzedRef = useRef(onAnalyzed)
+  const onCloseRef = useRef(onClose)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const cancelRequestRef = useRef<(() => void) | null>(null)
+  const requestKey = contradictionRequestKey(entries.map((entry) => entry.id))
 
   useEffect(() => {
-    if (!isOpen) {
-      setAnalyzed(false)
-      setContradictions([])
-      setError(null)
-      setLoading(false)
-      return
-    }
-
-    if (!analyzed && entries.length >= 2) {
-      analyze()
-    }
-  }, [isOpen, analyzed, entries.length, dataVersion])
+    onAnalyzedRef.current = onAnalyzed
+    onCloseRef.current = onClose
+  }, [onAnalyzed, onClose])
 
   useEffect(() => {
     if (!isOpen) return
-    setDataVersion((prev) => prev + 1)
-    setAnalyzed(false)
-  }, [entries, isOpen])
-
-  const analyze = async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const entryIds = entries.map((entry) => entry.id)
-
-      const response = await fetch("/api/contradictions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ entryIds }),
-      })
-      const payload: unknown = await response.json().catch(() => null)
-
-      if (!response.ok) {
-        const apiError = toApiClientError(response, payload, "Unable to analyze contradictions. Please try again.")
-        console.error("Contradiction API error:", apiError)
-        throw apiError
+    const previous = document.activeElement as HTMLElement | null
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    dialogRef.current?.querySelector<HTMLButtonElement>("button")?.focus()
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault()
+        cancelRequestRef.current?.()
+        onCloseRef.current()
       }
-
-      const data = payload as { contradictions?: Contradiction[] }
-      setContradictions(data.contradictions || [])
-      onAnalyzed?.()
-    } catch (e) {
-      console.error("Contradiction analysis error:", e)
-      if (e instanceof ApiClientError) {
-        if (e.code === "UNAUTHORIZED") {
-          router.push("/auth/login")
-        }
-        setError(toUserFacingErrorMessage(e, "Unable to analyze contradictions. Please try again."))
-      } else {
-        setError(e instanceof Error ? e.message : "Unknown error occurred")
-      }
-    } finally {
-      setLoading(false)
-      setAnalyzed(true)
+      if (event.key !== "Tab") return
+      const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input, textarea, select, [tabindex=\"0\"]") ?? [])
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
     }
+    document.addEventListener("keydown", keydown)
+    return () => { document.removeEventListener("keydown", keydown); document.body.style.overflow = overflow; previous?.focus() }
+  }, [isOpen])
+
+  useEffect(() => {
+    if (!isOpen) return
+
+    const entryIds = JSON.parse(requestKey) as string[]
+    if (entryIds.length < 2) {
+      return
+    }
+    const cancel = scheduleAbortableRequest(
+      async (signal) => {
+        const response = await fetch("/api/contradictions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ entryIds }),
+          signal,
+        })
+        const payload: unknown = await response.json().catch(() => null)
+        if (!response.ok) {
+          throw toApiClientError(response, payload, "Unable to analyze contradictions. Please try again.")
+        }
+        if (!payload || typeof payload !== "object" || !Array.isArray((payload as { contradictions?: unknown }).contradictions)) {
+          throw new Error("Unable to read contradiction analysis results. Please try again.")
+        }
+        return payload as { contradictions: Contradiction[]; coverage?: ContradictionCoverage; review?: ContradictionReview }
+      },
+      {
+        success: (data) => {
+          setContradictions(data.contradictions)
+          setCoverage(data.coverage || null)
+          setReview(data.review || null)
+          onAnalyzedRef.current?.()
+        },
+        error: (error) => {
+          console.error("Contradiction analysis error:", error)
+          if (error instanceof ApiClientError) {
+            if (error.code === "UNAUTHORIZED") router.push("/auth/login")
+            setError(toUserFacingErrorMessage(error, "Unable to analyze contradictions. Please try again."))
+          } else {
+            setError(error instanceof Error ? error.message : "Unknown error occurred")
+          }
+        },
+        settled: () => {
+          setLoading(false)
+          setAnalyzed(true)
+        },
+      }
+    )
+    cancelRequestRef.current = cancel
+    return () => {
+      cancel()
+      if (cancelRequestRef.current === cancel) cancelRequestRef.current = null
+    }
+  }, [isOpen, requestKey, router])
+
+  const close = () => {
+    cancelRequestRef.current?.()
+    onClose()
   }
 
-  const getEntry = (id: string) => entries.find((e) => e.id === id)
+
+  const downloadReview = () => {
+    if (!review) return
+    const blob = new Blob([JSON.stringify(review, null, 2)], { type: "application/json" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = `noesis-review-${review.generatedAt.slice(0, 10)}.json`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    // Allow the browser to consume the download before releasing the object URL.
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 
   if (!isOpen) return null
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="flex items-center justify-between p-6 border-b border-gray-100 bg-orange-50">
-          <h2 className="text-xl font-semibold text-orange-900 flex items-center gap-2">
-            <GitCompareArrows className="w-5 h-5 text-orange-600" />
-            Contradiction Analysis
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="contradiction-title" className="desk-modal shadow-2xl w-full overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="flex items-center justify-between p-6 border-b border-gray-100 bg-[#f0e7de]">
+          <h2 id="contradiction-title" className="text-xl font-semibold text-[#522b1f] flex items-center gap-2">
+            <GitCompareArrows className="w-5 h-5 text-primary" />
+            Source comparison
           </h2>
           <button
-            onClick={() => {
-              setAnalyzed(false)
-              setContradictions([])
-              setError(null)
-              setLoading(false)
-              onClose()
-            }}
-            className="text-orange-400 hover:text-orange-600 transition-colors"
+            type="button"
+            aria-label="Close contradiction analysis"
+            onClick={close}
+            className="text-primary hover:text-primary transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto bg-gray-50 flex-1">
+        <div className="p-6 overflow-y-auto bg-[#f5f3ed] flex-1">
+          {coverage && !loading && !error ? (
+            <div role="status" className={`mb-4 rounded-lg border p-4 text-sm ${coverage.complete ? "border-gray-200 bg-white text-gray-600" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
+              <p className="font-medium">{coverage.complete ? "Shared-tag comparison complete" : "Partial comparison"}</p>
+              <p className="mt-1">
+                Checked {coverage.analyzedPairs} of {coverage.candidatePairs} candidate pairs across {coverage.analyzedEntries} of {coverage.totalEntries} entries.
+                {" "}Only entries sharing a nonempty topic tag are candidates; entries without shared tags were not compared.
+              </p>
+              {!coverage.complete ? (
+                <p className="mt-1">
+                  {coverage.skippedPairs - (coverage.sourceUnavailablePairs ?? 0)} pairs were skipped at the analysis limit; {coverage.sourceUnavailablePairs ?? 0} lack stored source text; {coverage.failedPairs} could not be checked because a request failed.
+                  {" "}These pairs remain unchecked. Repeating the same scan checks the same candidates and does not resume from this limit.
+                </p>
+              ) : null}
+              {!!coverage.rejectedEvidence && <p className="mt-1">{coverage.rejectedEvidence} proposed conflicts were omitted because both source quotes could not be matched.</p>}
+              <p className="mt-1">Passage matching confirms where a quote came from, not whether the conflict is correct. Review both sources in context.</p>
+              {!!coverage.excerptLimitedEntries && <p className="mt-1">{coverage.excerptLimitedEntries} sources exceed the excerpt limit. Only the first 6,000 characters are included in this analysis.</p>}
+            </div>
+          ) : null}
           {error ? (
             <div className="bg-red-50 border border-red-200 rounded-lg p-4">
               <div className="flex items-start gap-3">
@@ -121,15 +184,15 @@ const ContradictionModal: React.FC<ContradictionModalProps> = ({ isOpen, onClose
             </div>
           ) : loading ? (
             <div className="flex flex-col items-center justify-center py-12 text-gray-500">
-              <Loader2 className="w-8 h-8 animate-spin text-orange-500 mb-3" />
-              <p>Cross-referencing ideas...</p>
+              <Loader2 className="w-8 h-8 animate-spin text-primary mb-3" />
+              <p>Reading shared-topic source passages...</p>
             </div>
           ) : contradictions.length === 0 ? (
             <div className="text-center py-12 text-gray-500">
               {analyzed ? (
                 <>
-                  <p className="text-lg font-medium text-gray-700">No contradictions found.</p>
-                  <p className="text-sm mt-1">Your knowledge base seems internally consistent (for now).</p>
+                  <p className="text-lg font-medium text-gray-700">No potential contradictions returned.</p>
+                  <p className="text-sm mt-1">This comparison does not establish that your knowledge base is consistent.</p>
                 </>
               ) : (
                 <p>Waiting to analyze...</p>
@@ -141,69 +204,22 @@ const ContradictionModal: React.FC<ContradictionModalProps> = ({ isOpen, onClose
                 Found <strong>{contradictions.length}</strong> potential conflicts. Reviewing these can help refine your
                 mental models.
               </p>
-              {contradictions.map((con, idx) => {
-                const item1 = getEntry(con.item1_id)
-                const item2 = getEntry(con.item2_id)
-                if (!item1 || !item2) return null
-
-                return (
-                  <div key={idx} className="bg-white rounded-lg border border-orange-200 shadow-sm p-4">
-                    <div className="flex items-start gap-3 mb-3">
-                      <AlertTriangle className="w-5 h-5 text-orange-500 flex-shrink-0 mt-0.5" />
-                      <p className="text-gray-800 text-sm font-medium">{con.description}</p>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-                      <div className="p-3 bg-gray-50 rounded border border-gray-200 text-xs">
-                        <div className="flex justify-between items-start mb-2">
-                          <span className="font-semibold text-gray-700 truncate">{item1.author}</span>
-                          {item1.originalUrl && (
-                            <a
-                              href={item1.originalUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-blue-500 hover:underline"
-                            >
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                        </div>
-                        <p className="text-gray-600 line-clamp-3 italic">"{item1.distilled.core_ideas[0]}"</p>
-                      </div>
-
-                      <div className="p-3 bg-gray-50 rounded border border-gray-200 text-xs">
-                        <div className="flex justify-between items-start mb-2">
-                          <span className="font-semibold text-gray-700 truncate">{item2.author}</span>
-                          {item2.originalUrl && (
-                            <a
-                              href={item2.originalUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-blue-500 hover:underline"
-                            >
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                        </div>
-                        <p className="text-gray-600 line-clamp-3 italic">"{item2.distilled.core_ideas[0]}"</p>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
+              <SourceComparisonEvidence contradictions={contradictions} entries={entries} />
             </div>
           )}
         </div>
 
-        <div className="p-4 border-t border-gray-100 bg-white flex justify-end">
+        <div className="p-4 border-t border-gray-100 bg-white flex flex-wrap items-center justify-end gap-3">
+          {review && !loading && !error ? (
+            <div className="mr-auto">
+              <button type="button" onClick={downloadReview} className="px-3 py-2 text-sm font-medium text-orange-800 border border-[#d6b8a7] rounded-lg hover:bg-[#f0e7de]">
+                Download review JSON
+              </button>
+              <p className="mt-1 text-xs text-gray-500">Includes stored source excerpts, matched quotes, and scan coverage.</p>
+            </div>
+          ) : null}
           <button
-            onClick={() => {
-              setAnalyzed(false)
-              setContradictions([])
-              setError(null)
-              setLoading(false)
-              onClose()
-            }}
+            onClick={close}
             className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 text-sm font-medium rounded-lg transition-colors"
           >
             Close
@@ -212,6 +228,13 @@ const ContradictionModal: React.FC<ContradictionModalProps> = ({ isOpen, onClose
       </div>
     </div>
   )
+}
+
+// Closing or changing the selected IDs starts a fresh comparison. A keyed
+// mount also cancels the old request before its results can reach the new view.
+const ContradictionModal: React.FC<ContradictionModalProps> = (props) => {
+  if (!props.isOpen) return null
+  return <ContradictionDialog key={contradictionRequestKey(props.entries.map((entry) => entry.id))} {...props} />
 }
 
 export default ContradictionModal

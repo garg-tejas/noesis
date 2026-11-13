@@ -31,6 +31,20 @@ export interface Contradiction {
   item1_id: string;
   item2_id: string;
   description: string;
+  evidence?: {
+    kind: "stored_source_excerpt";
+    source1: SourceEvidence;
+    source2: SourceEvidence;
+  };
+}
+
+export interface SourceEvidence {
+  entryId: string;
+  quote: string;
+  start: number;
+  end: number;
+  excerptLength: number;
+  sourceLength: number;
 }
 
 export interface ContradictionRecord {
@@ -101,4 +115,27 @@ export interface ApiErrorResponse {
   error: string;
   code: ApiErrorCode;
   details?: unknown;
+}
+
+export interface ContradictionCoverage {
+  totalEntries: number;
+  analyzedEntries: number;
+  totalPossiblePairs: number;
+  candidatePairs: number;
+  analyzedPairs: number;
+  skippedPairs: number;
+  failedPairs: number;
+  completedBatches: number;
+  failedBatches: number;
+  complete: boolean;
+  sourceUnavailablePairs?: number;
+  rejectedEvidence?: number;
+  excerptLimitedEntries?: number;
+  candidateRule: "shared_normalized_tag";
+  limits: { maxEntriesPerBatch: number; maxBatches: number; maxCandidatePairs: number };
+}
+
+export interface ContradictionAnalysis {
+  contradictions: Contradiction[];
+  coverage: ContradictionCoverage;
 }
