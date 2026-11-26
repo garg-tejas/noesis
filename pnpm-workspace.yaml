@@ -1,6 +1,7 @@
 allowBuilds:
   '@google/genai': true
   protobufjs: true
+  unrs-resolver: false
 overrides:
   baseline-browser-mapping: 2.11.0
   protobufjs: 7.6.5
