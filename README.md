@@ -2,112 +2,76 @@
 
 ![Noesis demo](.github/assets/demo.webp)
 
-**A personal AI knowledge curation platform with contradiction intelligence.**
+**A personal knowledge base that distils tweets, blog posts, Substack and YouTube into structured notes, then checks them against each other for contradictions.**
 
-Noesis turns scattered tweets, blogs, and videos into structured knowledge you can retrieve quickly and challenge for contradictions.
-
-### Example: Contradiction
+Next.js 16 (App Router) · React 19 · TypeScript · Supabase (Postgres, Auth, RLS) · Gemini via `@google/genai` · Zod · Tailwind · Vercel
 
 ![Contradiction detection example](.github/assets/contradiction.png)
 
 _Entry 1: [Tips on writing your first research](https://letters.lossfunk.com/p/tips-on-writing-your-first-research). Entry 2: [From an idea to an ML paper in under](https://letters.lossfunk.com/p/from-an-idea-to-an-ml-paper-in-under)._
 
-## Quick Start
+## Features
+
+- **Distillation:** core ideas, context, actionables, tags and a 0-100 quality score from raw text or a YouTube URL, validated against a Zod schema before it is stored.
+- **Retrieval:** server-side search with pagination and filters on source type, tags and quality.
+- **Contradiction review:** conflicting claims across entries, each backed by verbatim quotes from the source text.
+- **Substack sync:** connects a Substack session and ingests liked and saved posts on a cron schedule, with per-event retry and Gemini quota tracking.
+
+## Contradiction pipeline
+
+1. **Candidate planning** (`lib/contradiction-candidates.ts`): pure and deterministic, with no model dependency. Only pairs whose tags match after trimming and case-folding are scheduled, so there is no all-pairs comparison. An entry can sit in several topic batches, so a bridge entry does not hide pairs from its second topic. Limits are 1,000 pairs, 8 batches and 20 entries per batch, and deterministic ID ordering picks the same subset on every request.
+2. **Batched model calls:** results outside a batch's schedule, self-pairs and reversed duplicates are discarded. A malformed upstream response fails its batch instead of passing as "no conflicts".
+3. **Evidence verification** (`lib/contradiction-evidence.ts`): the model must quote each entry's source excerpt (first 6,000 characters). Quotes are accepted only when they are an exact substring of the correct excerpt and long enough. Invented, paraphrased or out-of-excerpt quotes are rejected, and accepted ones carry exact offsets.
+4. **Coverage reporting:** the response carries candidate, analysed, skipped and failed pair counts plus the limits in force, and `coverage.complete` is set only when every scheduled batch succeeded.
+5. **Portable review packet:** one click downloads JSON with source excerpts, SHA-256 hashes of the source and the excerpt, revalidated quote offsets, coverage, and the configured model alias.
+6. **Canonical persistence:** pairs are stored with `item1_id < item2_id`, deduplicated in the service layer and backed by a SQL uniqueness constraint.
+
+## API
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/distill` | Structured extraction from raw content |
+| `GET /api/entries` | Search, filters, pagination |
+| `POST /api/contradictions` | Contradiction analysis with coverage and evidence |
+| `GET /api/contradictions/recent` | Recent stored contradictions |
+| `GET /api/stats` | Quality, source and tag analytics |
+| `GET /api/dashboard` | Entries and stats in one response |
+| `/api/integrations/substack/*` | Connect, sync, and retry failed sync events |
+| `GET /api/cron/substack-sync` | Scheduled sync, protected by `CRON_SECRET` |
+
+- Every route authenticates against Supabase and validates input with Zod.
+- Errors share one `{ error, code, details? }` shape. 500 responses carry fixed messages and the cause goes to structured logs.
+- The AI-heavy routes have fixed-window rate limits keyed by user and client IP, with `Retry-After` headers.
+- Upstream timeouts return `504` and upstream failures return `503`.
+
+## Client behaviour
+
+The contradiction modal uses an abortable request lifecycle (`lib/request-lifecycle.ts`). A discarded Strict Mode effect never sends a request, and closing or replacing a selection suppresses stale responses.
+
+## Quality gates
 
 ```bash
-git clone https://github.com/garg-tejas/noesis.git
-cd noesis
-pnpm install
-
-cp .env.local.example .env.local
-# add Supabase + Gemini values
-
-# run SQL files in scripts/ using Supabase SQL editor (in order)
-
-pnpm dev
+pnpm lint && pnpm exec tsc --noEmit && pnpm test
 ```
 
-Open `http://localhost:3000`.
+35 tests run offline with Node's built-in runner and need no credentials, network or model calls. They cover candidate planning, evidence validation, review output filtering, the request lifecycle and the rate limiter. CI runs lint, type-check, the tests and `pnpm audit --prod`.
 
-## Problem
+## Setup
 
-Saving content is easy. Building reliable understanding is hard.
+```bash
+pnpm install
+cp .env.local.example .env.local   # Supabase and Gemini values
+# run scripts/*.sql in the Supabase SQL editor, in order
+pnpm dev                           # http://localhost:3000
+```
 
-Read-later workflows usually fail because:
+## Layout
 
-- high-value signal is buried in low-value content
-- stored knowledge is hard to retrieve when needed
-- contradictory claims accumulate silently
-
-## What Noesis Does
-
-- **AI Distillation:** Extracts core ideas, context, actionables, and quality scores (0-100) from Twitter threads, blog posts, and YouTube videos
-- **Smart Retrieval:** Server-side search across all entries with filters for source type, tags, and quality threshold
-- **Contradiction Intelligence:** Analyzes semantically related entries (grouped by tags) and surfaces conflicting claims with explanations
-- **Personal Layer:** Favorite entries, add notes, and track contradiction timeline in your knowledge base
-
-## Core API
-
-| Endpoint                   | Purpose                                                |
-| -------------------------- | ------------------------------------------------------ |
-| `POST /api/distill`        | Extract structured knowledge from raw content          |
-| `GET /api/entries`         | Server-side search, filters, and pagination            |
-| `POST /api/contradictions` | Analyze entries for conflicting claims                 |
-| `GET /api/stats`           | Dashboard analytics (quality, sources, tags)           |
-| `GET /api/dashboard`       | Single response: entries + stats (dashboard bootstrap) |
-
-All endpoints enforce auth + input validation.
-
-## Technical Highlights
-
-- Contradiction detection algorithm: avoids expensive all-pairs comparison by pre-grouping entries with shared tags, then filters out self-references and invalid pairs before sending to Gemini.
-- Server-side search with pagination: query params are validated in `GET /api/entries`, then filtered by search text, tags, source, and quality.
-- Rate limiting on AI-heavy routes: fixed-window limits on `/api/distill` and `/api/contradictions` keyed by user + client IP.
-- Canonicalized persistence: contradiction pairs are normalized (`item1_id < item2_id`), deduped in service logic, and reinforced with SQL uniqueness constraints.
-
-## Tech Stack
-
-- **Framework:** Next.js 16 (App Router), React 19, TypeScript
-- **Data + Security:** Supabase Postgres, Supabase Auth, RLS-enabled core tables
-- **AI:** Google GenAI (Gemini)
-- **UI + Deploy:** Tailwind CSS, Radix UI, Vercel
-
-## Limitations
-
-- Contradiction detection still requires human judgment to validate claims
-- Quality scores depend on model prompt quality and can drift
-- Optimized for personal use (single-user); not designed for team collaboration yet
-- No PDF or academic paper ingestion (text/YouTube only)
-
-## What I Learned
-
-- The hard part is not just generating summaries; it is preserving retrieval quality as the dataset grows.
-- Contradiction detection becomes noisy and expensive without strong pre-filtering before model calls — naive all-pairs comparison on 100 entries would cost 4,950 API calls; tag-based grouping reduces this to ~50.
-- AI-backed write paths need idempotency primitives (canonical ordering + dedupe) to keep persistence clean.
-- Reliability comes from boundaries: schema validation, timeout/retry handling, and route-level throttling.
-
-### Contradiction comparison coverage
-
-Contradiction analysis now schedules explicit pairs whose tags match after trimming and case normalization. Empty tags and substring matches do not qualify. An entry can appear in several batches, so a bridge entry with two topics no longer hides candidate pairs from the second topic. Every scheduled pair is assigned once; response pairs outside that batch's schedule, including self-pairs, are discarded, and reversed duplicates are collapsed.
-
-Each analysis schedules at most 1,000 candidate pairs across 8 batches with at most 20 entries per batch. Existing Gemini retries still apply to each batch; the eight-batch cap is not an eight-HTTP-attempt cap. When a limit is reached, deterministic ID ordering chooses the same subset on repeated requests. The API returns `coverage` alongside `contradictions`, including candidate/analyzed/skipped/failed pair counts, analyzed entries, and limits. `coverage.complete` means all shared-tag candidates were checked successfully, not that every possible pair in the knowledge base was checked or that the model cannot miss conflicts. A malformed or empty upstream response is a failed batch; successful empty lists are accepted as no potential conflicts returned. If all scheduled batches fail, the API returns an error rather than an empty success.
-
-The comparison modal displays coverage and partial failures. API clients can submit smaller entry sets to check omitted candidates. The dashboard currently submits all loaded entries and has no subset selector; rerunning that scan does not automatically resume. There is no measured recall guarantee.
-
-### Source-grounded review
-
-New analysis includes at most the first 6,000 characters of each stored `rawText`. Both entries in a candidate pair must have source text; sources without it (including URL-only video entries) are counted as unavailable instead of silently using their summaries as evidence. The model must return verbatim passages from each corresponding excerpt. Server-side exact substring checks reject missing, invented, paraphrased, too-short, or out-of-excerpt quotes. Responses include source entry IDs, exact offsets, quote text, and excerpt/source lengths. The modal shows matched passages and identifies incomplete source coverage and rejected evidence.
-
-Quote matching proves only that text occurs in a stored source snapshot; it does not establish logical contradiction, author reliability, truth, or current webpage content. Original source context, dates, assumptions and scope still need review. A genuine conflict may be rejected when its evidence lies beyond the excerpt or the model changes whitespace. No model accuracy was measured as part of this implementation.
-
-Evidence spans are currently returned for the active analysis only. Existing contradiction persistence stores descriptions and pair IDs, not immutable source snapshots or evidence. Historical records are not relabeled as source-verified; durable provenance needs a separate schema migration and review workflow. No database migration was applied.
-
-The active review now offers **Download review JSON**, including zero-finding and partial scans. This saves a local packet with the server-captured source excerpts, source and excerpt SHA-256 hashes, entry URLs/tags, revalidated quote offsets, scan coverage, generation time, and configured model alias. Sources are sorted by entry ID and capped at the same 6,000-character limit used for analysis. Offsets count JavaScript UTF-16 code units; hashes cover UTF-8 text. The full-source hash identifies omitted content but does not preserve it. The provider's resolved model revision is unknown, and the packet is not a signed or independently attested record. Downloaded excerpts may contain your private saved text. This adds portable evidence without changing database persistence or reconstructing evidence for historical records.
-
-The modal uses one stable selection effect and an abortable request lifecycle. Strict-mode discarded effects do not send duplicate requests; closing or replacing a selection suppresses stale responses.
-
-Run deterministic planner and output-filter checks without credentials, network, or model calls (Node 24+):
-
-```sh
-node --test tests/contradiction-candidates.test.mjs tests/request-lifecycle.test.mjs tests/contradiction-evidence.test.mjs tests/contradiction-review.test.mjs
+```
+app/api/            route handlers
+lib/                planning, evidence checks, rate limiting, request lifecycle, Supabase clients
+services/           Gemini, storage, Substack sync
+components/         dashboard, contradiction modal, ingestion
+scripts/            ordered SQL migrations
+tests/              offline tests
 ```
