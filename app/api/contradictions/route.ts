@@ -224,7 +224,7 @@ export async function POST(request: NextRequest) {
     return errorResponse(
       500,
       "INTERNAL_ERROR",
-      error instanceof Error ? error.message : "Failed to analyze contradictions"
+      "Failed to analyze contradictions"
     )
   }
 }

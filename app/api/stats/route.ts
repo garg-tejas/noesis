@@ -37,7 +37,7 @@ export async function GET() {
     return errorResponse(
       500,
       "INTERNAL_ERROR",
-      error instanceof Error ? error.message : "Failed to fetch dashboard stats"
+      "Failed to fetch dashboard stats"
     )
   }
 }

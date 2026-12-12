@@ -115,7 +115,7 @@ export async function POST(request: NextRequest) {
     return errorResponse(
       500,
       "INTERNAL_ERROR",
-      error instanceof Error ? error.message : "Failed to distill content"
+      "Failed to distill content"
     )
   }
 }

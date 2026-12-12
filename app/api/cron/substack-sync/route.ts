@@ -23,6 +23,7 @@ export async function GET(request: NextRequest) {
       try {
         results.push({ integrationId: integration.id, ...(await syncSubstackIntegration(admin, integration)) })
       } catch (error) {
+        log.error("cron.integration_failed", error, { integrationId: integration.id })
         results.push({ integrationId: integration.id, error: error instanceof Error ? error.message : "Sync failed" })
       }
     }
@@ -30,6 +31,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ results })
   } catch (error) {
     log.error("cron.failed", error)
-    return errorResponse(500, "INTERNAL_ERROR", error instanceof Error ? error.message : "Scheduled sync failed")
+    return errorResponse(500, "INTERNAL_ERROR", "Scheduled sync failed")
   }
 }

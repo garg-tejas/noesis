@@ -83,7 +83,7 @@ export async function GET(request: NextRequest) {
     return errorResponse(
       500,
       "INTERNAL_ERROR",
-      error instanceof Error ? error.message : "Failed to load dashboard"
+      "Failed to load dashboard"
     )
   }
 }
