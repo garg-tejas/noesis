@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { consumeRateLimit } from "../lib/api/rate-limit.ts"
+import { positiveIntEnv } from "../lib/env.ts"
 
 const input = (key, overrides = {}) => ({ namespace: "t", key, limit: 2, windowMs: 60_000, ...overrides })
 
@@ -38,4 +39,14 @@ test("invalid limit and window are clamped to safe minimums", () => {
   assert.equal(result.allowed, true)
   assert.equal(result.limit, 1)
   assert.equal(result.windowMs, 1000)
+})
+
+test("a mistyped limit falls back instead of switching the limiter off", () => {
+  const key = `e-${Math.random()}`
+  assert.equal(consumeRateLimit(input(key, { limit: Number.NaN })).allowed, true)
+  assert.equal(consumeRateLimit(input(key, { limit: Number.NaN })).allowed, false)
+  for (const [value, expected] of [["12", 12], ["abc", 5], ["12abc", 5], ["0", 5], ["-3", 5], ["", 5]]) {
+    process.env.NOESIS_TEST_LIMIT = value
+    assert.equal(positiveIntEnv("NOESIS_TEST_LIMIT", 5), expected, value)
+  }
 })

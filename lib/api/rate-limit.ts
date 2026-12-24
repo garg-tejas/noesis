@@ -55,8 +55,9 @@ export interface ConsumeRateLimitResult {
 export const consumeRateLimit = (
   input: ConsumeRateLimitInput
 ): ConsumeRateLimitResult => {
-  const limit = Math.max(1, Math.floor(input.limit))
-  const windowMs = Math.max(1000, Math.floor(input.windowMs))
+  // `|| 1` also covers NaN, which would otherwise compare false and never block.
+  const limit = Math.max(1, Math.floor(input.limit) || 1)
+  const windowMs = Math.max(1000, Math.floor(input.windowMs) || 1000)
 
   const now = Date.now()
   const store = getRateLimitStore()
