@@ -76,3 +76,29 @@ test("model output is restricted to scheduled pairs and reverse duplicates are d
   ]
   assert.deepEqual(retainScheduledContradictions(results, [["a", "b"]]), [results[0]])
 })
+
+test("a dense topic fills the pair budget instead of spending batches on one entry", () => {
+  const plan = planContradictionCandidates(Array.from({ length: 100 }, (_, i) => entry(String(i).padStart(3, "0"), ["shared"])))
+  assert.equal(plan.batches[0].pairs.length, 190) // every pair among 20 entries
+  assert.equal(plan.scheduledPairs, 1000)
+  assert.equal(new Set(pairs(plan)).size, 1000)
+})
+
+test("random libraries: limits hold, pairs are real and unique, and small plans are complete", () => {
+  let seed = 7
+  const random = (n) => (seed = seed * 48271 % 2147483647) % n
+  for (let run = 0; run < 200; run++) {
+    const entries = Array.from({ length: 2 + random(60) }, (_, i) => entry(`e${i}`, Array.from({ length: 1 + random(3) }, () => `t${random(12)}`)))
+    const plan = planContradictionCandidates(entries)
+    const keys = pairs(plan)
+    const tags = new Map(entries.map((item) => [item.id, new Set(item.distilled.tags)]))
+    assert.equal(new Set(keys).size, keys.length)
+    assert(plan.batches.length <= 8 && keys.length <= 1000)
+    for (const batch of plan.batches) {
+      const members = new Set(batch.entries.map((item) => item.id))
+      assert(batch.pairs.length > 0 && members.size <= 20)
+      for (const [a, b] of batch.pairs) assert(a !== b && members.has(a) && members.has(b) && [...tags.get(a)].some((tag) => tags.get(b).has(tag)))
+    }
+    if (plan.batches.length < 8 && keys.length < 1000) assert.equal(plan.skippedPairs, 0)
+  }
+})
