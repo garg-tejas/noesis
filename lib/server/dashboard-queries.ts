@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { fetchAllRows } from "@/lib/server/fetch-all-rows"
 import type {
-  ContradictionInsight,
+  Tension,
   DashboardStats,
   KnowledgeEntry,
   SourceBreakdown,
@@ -29,21 +30,21 @@ export async function computeDashboardStats(
   supabase: SupabaseClient,
   userId: string
 ): Promise<DashboardStats> {
-  const [entriesResult, contradictionsResult] = await Promise.all([
-    supabase
+  const [rows, contradictionsResult] = await Promise.all([
+    fetchAllRows<EntryStatsRow>((from, to) => supabase
       .from("knowledge_entries")
       .select("source_type, is_favorite, distilled")
-      .eq("user_id", userId),
+      .eq("user_id", userId)
+      .order("id")
+      .range(from, to)),
     supabase
       .from("contradictions")
       .select("id", { count: "exact", head: true })
       .eq("user_id", userId),
   ])
 
-  if (entriesResult.error) throw entriesResult.error
   if (contradictionsResult.error) throw contradictionsResult.error
 
-  const rows = (entriesResult.data || []) as EntryStatsRow[]
   const sourceBreakdown = createSourceBreakdown()
   const tagCounts = new Map<string, number>()
 
@@ -123,6 +124,9 @@ type ContradictionRow = {
   item2_id: string
   description: string
   created_at: string
+  verdict: Tension["verdict"]
+  reviewed_at: string | null
+  evidence: { quote1?: unknown; quote2?: unknown } | null
 }
 
 type EntryLiteRow = {
@@ -145,10 +149,10 @@ export async function fetchRecentContradictionsInsights(
   supabase: SupabaseClient,
   userId: string,
   limit: number
-): Promise<ContradictionInsight[]> {
+): Promise<Tension[]> {
   const { data: contradictionRows, error: contradictionError } = await supabase
     .from("contradictions")
-    .select("id, item1_id, item2_id, description, created_at")
+    .select("id, item1_id, item2_id, description, created_at, verdict, reviewed_at, evidence")
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(limit)
@@ -160,21 +164,20 @@ export async function fetchRecentContradictionsInsights(
 
   const entryIds = Array.from(new Set(rows.flatMap((row) => [row.item1_id, row.item2_id])))
 
-  const { data: entryRows, error: entryError } = await supabase
-    .from("knowledge_entries")
-    .select("id, author, source_type, distilled")
-    .eq("user_id", userId)
-    .in("id", entryIds)
-
-  if (entryError) throw entryError
-
+  // IDs travel in the query string, so long lists are split to stay under URL limits.
   const entryMap = new Map<string, EntryLiteRow>()
-  for (const row of (entryRows || []) as EntryLiteRow[]) {
-    entryMap.set(row.id, row)
+  for (let start = 0; start < entryIds.length; start += 100) {
+    const { data: entryRows, error: entryError } = await supabase
+      .from("knowledge_entries")
+      .select("id, author, source_type, distilled")
+      .eq("user_id", userId)
+      .in("id", entryIds.slice(start, start + 100))
+    if (entryError) throw entryError
+    for (const row of (entryRows || []) as EntryLiteRow[]) entryMap.set(row.id, row)
   }
 
-  const contradictions: ContradictionInsight[] = rows
-    .map((row) => {
+  const contradictions: Tension[] = rows
+    .map((row): Tension | null => {
       const item1 = entryMap.get(row.item1_id)
       const item2 = entryMap.get(row.item2_id)
       if (!item1 || !item2) return null
@@ -183,6 +186,11 @@ export async function fetchRecentContradictionsInsights(
         id: row.id,
         description: row.description,
         createdAt: row.created_at,
+        verdict: row.verdict,
+        reviewedAt: row.reviewed_at,
+        quotes: typeof row.evidence?.quote1 === "string" && typeof row.evidence.quote2 === "string"
+          ? { item1: row.evidence.quote1, item2: row.evidence.quote2 }
+          : null,
         item1: {
           id: item1.id,
           author: item1.author,
@@ -197,7 +205,7 @@ export async function fetchRecentContradictionsInsights(
         },
       }
     })
-    .filter((item): item is ContradictionInsight => Boolean(item))
+    .filter((item): item is Tension => Boolean(item))
 
   return contradictions
 }

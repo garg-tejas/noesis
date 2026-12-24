@@ -10,10 +10,13 @@ import {
     Youtube,
     GitCompareArrows,
     LogOut,
+    Mail,
+    Scale,
     Settings,
 } from "lucide-react"
 import dynamic from "next/dynamic"
 import KnowledgeCard from "@/components/KnowledgeCard"
+import { MeaningSearch } from "@/components/MeaningSearch"
 
 const IngestionModal = dynamic(() => import("@/components/IngestionModal"), {
     ssr: false,
@@ -72,6 +75,7 @@ export default function DashboardPage() {
         sourceFilter: "all",
     })
     const [showLowQuality, setShowLowQuality] = useState(false)
+    const [searchByIdea, setSearchByIdea] = useState(false)
     const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("")
     const entriesRequestIdRef = useRef(0)
     const entriesAbortControllerRef = useRef<AbortController | null>(null)
@@ -314,6 +318,9 @@ export default function DashboardPage() {
         }
     }
 
+    const showMeaningSearch = searchByIdea && debouncedSearchQuery.length >= 2
+    const meaningMinQuality = Math.max(filters.minQualityScore, showLowQuality ? 0 : 40)
+
     if (isLoading) return <DashboardSkeleton />
 
     return (
@@ -323,12 +330,13 @@ export default function DashboardPage() {
                 <div>
                     <p className="desk-label mb-3">Source index</p>
                     <nav aria-label="Library source filters">
-                        {([{ value: "all", label: "All sources", Icon: Layout }, { value: "twitter", label: "Threads / X", Icon: Twitter }, { value: "blog", label: "Articles", Icon: BookOpen }, { value: "youtube", label: "Video", Icon: Youtube }] as const).map(({ value, label, Icon }) => <button key={value} type="button" aria-pressed={filters.sourceFilter === value} className="desk-nav-button" onClick={() => { setCurrentPage(1); setFilters(f => ({ ...f, sourceFilter: value })) }}><Icon size={16} />{label}</button>)}
+                        {([{ value: "all", label: "All sources", Icon: Layout }, { value: "twitter", label: "Threads / X", Icon: Twitter }, { value: "blog", label: "Articles", Icon: BookOpen }, { value: "youtube", label: "Video", Icon: Youtube }, { value: "substack", label: "Substack", Icon: Mail }] as const).map(({ value, label, Icon }) => <button key={value} type="button" aria-pressed={filters.sourceFilter === value} className="desk-nav-button" onClick={() => { setCurrentPage(1); setFilters(f => ({ ...f, sourceFilter: value })) }}><Icon size={16} />{label}</button>)}
                     </nav>
                 </div>
                 <div className="border-y border-[#34404d] py-5">
                     <p className="desk-label mb-3">Cross-source research</p>
                     <button type="button" onClick={openComparison} className="desk-nav-button !text-[#a4c3ff]"><GitCompareArrows size={17} />Compare source claims</button>
+                    <Link href="/dashboard/tensions" className="desk-nav-button"><Scale size={17} />Review tensions</Link>
                     <p className="text-xs leading-5 text-[#a4b1bf] mt-3">Review shared-topic sources side by side, with source passages and explicit scan coverage.</p>
                 </div>
                 <div className="desk-sidebar-filters space-y-6">
@@ -343,7 +351,7 @@ export default function DashboardPage() {
             </aside>
             <main className="desk-workspace" id="library">
                 <header className="desk-masthead">
-                    <div><p className="desk-label text-primary mb-3">Library / Working collection</p><h1 className="text-4xl md:text-5xl">The reading room</h1><p className="text-sm text-muted-foreground mt-3">{pagination.total} {pagination.total === 1 ? "source" : "sources"}{hasActiveFilters ? " in this view" : " to think with"}</p></div>
+                    <div><p className="desk-label text-primary mb-3">Library / Working collection</p><h1 className="text-4xl md:text-5xl">The reading room</h1><p className="text-sm text-muted-foreground mt-3">{showMeaningSearch ? "Ranked by keywords and meaning" : <>{pagination.total} {pagination.total === 1 ? "source" : "sources"}{hasActiveFilters ? " in this view" : " to think with"}</>}</p></div>
                     <button onClick={() => setIsModalOpen(true)} className="desk-link desk-link-primary"><Plus size={17} />Add a source</button>
                 </header>
                 <section aria-label="Library overview" className="desk-stats">
@@ -353,14 +361,17 @@ export default function DashboardPage() {
                 {statsError ? <p role="status" className="text-sm text-primary mb-5">{statsError}</p> : null}
                 <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
                     <label className="relative flex-1 min-w-0 max-w-xl"><span className="sr-only">Search sources and personal notes</span><Search size={17} className="absolute left-3 top-3.5 text-muted-foreground" /><input type="search" value={filters.searchQuery} onChange={e => { setCurrentPage(1); setFilters(f => ({ ...f, searchQuery: e.target.value })) }} placeholder="Search sources, ideas, and notes..." className="w-full border border-border rounded-sm bg-card pl-10 pr-3 py-3 text-sm" /></label>
+                    <label className="flex gap-2 items-center text-xs text-muted-foreground"><input type="checkbox" checked={searchByIdea} onChange={e => setSearchByIdea(e.target.checked)} />Search by meaning</label>
                     {hasActiveFilters ? <button className="text-xs underline underline-offset-4" onClick={() => { setCurrentPage(1); setShowLowQuality(false); setFilters({ searchQuery: "", minQualityScore: 0, selectedTags: [], sourceFilter: "all" }) }}>Clear filters</button> : null}
                     <p role="status" className="desk-label text-muted-foreground">{isRefreshing ? "Updating sources..." : "Read / Interpret / Annotate"}</p>
                 </div>
+                {showMeaningSearch ? <MeaningSearch key={`${debouncedSearchQuery}|${filters.sourceFilter}|${meaningMinQuality}`} query={debouncedSearchQuery} sourceFilter={filters.sourceFilter} minQualityScore={meaningMinQuality} onUpdate={handleDataMutation} /> : <>
                 <section aria-label="Saved sources" aria-busy={isRefreshing}>
                     {pagination.total === 0 && !queryError ? <div className="border-y border-border py-16 max-w-2xl"><BookOpen size={28} className="text-primary mb-6" /><h2 className="text-3xl">{hasActiveFilters ? "No sources in this view." : "Begin with something worth reading."}</h2><p className="text-muted-foreground leading-7 mt-4">{hasActiveFilters ? "Try a different topic, score threshold, or search phrase." : "Save an article, a thread, or a video. Keep the source, distill the ideas, and add your own interpretation."}</p>{!hasActiveFilters ? <button onClick={() => setIsModalOpen(true)} className="desk-link desk-link-primary mt-6">Add your first source <Plus size={16} /></button> : null}</div> : entries.map(entry => <KnowledgeCard key={entry.id} entry={entry} onUpdate={handleDataMutation} searchQuery={filters.searchQuery} />)}
                 </section>
                 {pagination.totalPages > 1 ? <nav aria-label="Source pagination" className="flex items-center justify-between gap-3 border-t border-border py-6 mt-6"><button className="desk-link disabled:opacity-40" onClick={() => setCurrentPage(Math.max(pagination.page - 1, 1))} disabled={pagination.page <= 1 || isRefreshing}>Previous</button><span className="desk-label">{pagination.page} / {pagination.totalPages}</span><button className="desk-link disabled:opacity-40" onClick={() => setCurrentPage(pagination.page + 1)} disabled={!pagination.hasMore || isRefreshing}>Next</button></nav> : null}
-                {dashboardStats ? <details className="border-t border-border mt-10 py-5 text-sm text-muted-foreground"><summary className="cursor-pointer desk-label">Collection composition</summary><div className="flex flex-wrap gap-x-7 gap-y-3 mt-5"><span>Threads: {dashboardStats.sourceBreakdown.twitter}</span><span>Articles: {dashboardStats.sourceBreakdown.blog}</span><span>Video: {dashboardStats.sourceBreakdown.youtube}</span><span>Other: {dashboardStats.sourceBreakdown.other}</span></div><p className="mt-4">Model score bands: high {dashboardStats.qualityBands.high}, medium {dashboardStats.qualityBands.medium}, low {dashboardStats.qualityBands.low}</p><div className="flex flex-wrap gap-2 mt-4">{dashboardStats.topTags.map(item => <button key={item.tag} className="source-tag" onClick={() => toggleTag(item.tag)}>{item.tag} / {item.count}</button>)}</div></details> : null}
+                </>}
+                {dashboardStats ? <details className="border-t border-border mt-10 py-5 text-sm text-muted-foreground"><summary className="cursor-pointer desk-label">Collection composition</summary><div className="flex flex-wrap gap-x-7 gap-y-3 mt-5"><span>Threads: {dashboardStats.sourceBreakdown.twitter}</span><span>Articles: {dashboardStats.sourceBreakdown.blog}</span><span>Video: {dashboardStats.sourceBreakdown.youtube}</span><span>Substack: {dashboardStats.sourceBreakdown.substack}</span><span>Other: {dashboardStats.sourceBreakdown.other}</span></div><p className="mt-4">Model score bands: high {dashboardStats.qualityBands.high}, medium {dashboardStats.qualityBands.medium}, low {dashboardStats.qualityBands.low}</p><div className="flex flex-wrap gap-2 mt-4">{dashboardStats.topTags.map(item => <button key={item.tag} className="source-tag" onClick={() => toggleTag(item.tag)}>{item.tag} / {item.count}</button>)}</div></details> : null}
             </main>
             <IngestionModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onSuccess={handleDataMutation} />
             <ContradictionModal isOpen={isContradictionModalOpen} onClose={() => { setIsContradictionModalOpen(false); setAllEntriesForContradictions([]) }} onAnalyzed={handleDataMutation} entries={allEntriesForContradictions} />

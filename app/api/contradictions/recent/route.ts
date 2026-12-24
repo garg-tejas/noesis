@@ -1,15 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
+import { recentLimitSchema } from "@/lib/validations"
 import { errorResponse } from "@/lib/api/errors"
 import { createRouteLogger } from "@/lib/api/server-log"
 import { fetchRecentContradictionsInsights } from "@/lib/server/dashboard-queries"
-
-const toSafeLimit = (value: string | null): number => {
-  if (!value) return 6
-  const parsed = Number.parseInt(value, 10)
-  if (!Number.isFinite(parsed)) return 6
-  return Math.min(Math.max(parsed, 1), 20)
-}
 
 export async function GET(request: NextRequest) {
   const log = createRouteLogger("/api/contradictions/recent")
@@ -27,7 +21,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const limit = toSafeLimit(request.nextUrl.searchParams.get("limit"))
+    const limit = recentLimitSchema.parse(request.nextUrl.searchParams.get("limit") ?? undefined)
 
     const contradictions = await fetchRecentContradictionsInsights(supabaseClient, user.id, limit)
 

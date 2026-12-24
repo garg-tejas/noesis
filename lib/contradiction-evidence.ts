@@ -46,7 +46,8 @@ export function groundContradiction(proposal: EvidenceProposal, entries: Map<str
   if (!first || !second || first.id === second.id || !hasSourceEvidence(first) || !hasSourceEvidence(second)) return null
   const source1 = matchSourceQuote(first, proposal.source_1_quote)
   const source2 = matchSourceQuote(second, proposal.source_2_quote)
-  if (!source1 || !source2) return null
+  // One passage found in both sources (a repost, a shared quotation) shows agreement, not conflict.
+  if (!source1 || !source2 || source1.quote === source2.quote) return null
   return {
     item1_id: proposal.item1_id,
     item2_id: proposal.item2_id,

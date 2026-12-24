@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { distillContent } from "@/services/geminiService"
+import { AIServiceError, distillContent } from "@/services/geminiService"
+import { indexMissingEntries } from "@/services/embeddingService"
 import { decryptSubstackSession } from "@/lib/substack-session"
-import type { KnowledgeEntry } from "@/types"
+import { fetchSubstackPost, SubstackError } from "@/lib/substack-post"
 
 const SUBSTACK_API = "https://substack.com/api/v1"
 const MAX_EVENTS_PER_SYNC = 100
@@ -12,6 +13,18 @@ const MAX_ENTRIES_PROCESSED_PER_SYNC = Number.isFinite(configuredBatchSize)
   : 5
 const GEMINI_REQUESTS_PER_MINUTE = 5
 const GEMINI_REQUESTS_PER_DAY = 20
+const MAX_DISTILL_CHARACTERS = 200_000
+/** How long a sync may hold an event. If the function dies, the event becomes available again by itself. */
+const EVENT_LEASE_MS = 5 * 60_000
+
+const quotaExhausted = () => new SubstackError("quota_exhausted", "Gemini quota reached. Try again later.")
+
+/** The stored error and the API response are shown to the user, so only messages written for them get through. */
+export function publicSyncMessage(error: unknown): string {
+  if (error instanceof SubstackError) return error.message
+  if (error instanceof AIServiceError) return "The AI service could not distill this article. Please try again."
+  return "Sync failed. Please try again."
+}
 
 type IntegrationRow = {
   id: string
@@ -71,35 +84,19 @@ function remoteEventId(item: FeedItem, fallback: string): string {
   return entityKey || [id, timestamp, fallback].filter(Boolean).join(":")
 }
 
-function htmlToText(html: string): string {
-  return html
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n\n")
-    .replace(/<\/h[1-6]>/gi, "\n\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
-}
-
 async function fetchJson(url: string, cookie: string): Promise<unknown> {
   const response = await fetch(url, { headers: substackHeaders(cookie), signal: AbortSignal.timeout(15_000) })
   if (response.status === 401 || response.status === 403) {
-    throw new Error("SUBSTACK_SESSION_EXPIRED")
+    throw new SubstackError("session_expired", "Your Substack session expired.")
   }
-  if (!response.ok) throw new Error(`Substack ${new URL(url).pathname} returned ${response.status}`)
+  if (!response.ok) throw new SubstackError("upstream", `Substack returned ${response.status}`)
   return response.json()
 }
 
 async function collectLikes(integration: IntegrationRow, cookie: string): Promise<Candidate[]> {
   const params = new URLSearchParams({ limit: String(MAX_EVENTS_PER_SYNC) })
   params.append("types[]", "like")
-  const payload = asRecord(await fetchJson(`${SUBSTACK_API}/reader/feed/profile/${integration.remote_user_id}?${params}`, cookie))
+  const payload = asRecord(await fetchJson(`${SUBSTACK_API}/reader/feed/profile/${encodeURIComponent(integration.remote_user_id)}?${params}`, cookie))
   const items = Array.isArray(payload?.items) ? payload.items.map(asRecord).filter((item): item is FeedItem => Boolean(item)) : []
   return items.flatMap((item) => {
     const postUrl = postUrlFromRecord(item)
@@ -115,31 +112,6 @@ async function collectSaves(cookie: string): Promise<Candidate[]> {
     const postUrl = postUrlFromRecord(post)
     return postUrl ? [{ interactionType: "save" as const, remoteEventId: remoteEventId(post, postUrl), postUrl }] : []
   })
-}
-
-async function fetchPublicPost(url: string): Promise<{ rawText: string; author: string; canonicalUrl: string }> {
-  const parsed = new URL(url)
-  const match = parsed.pathname.match(/^\/p\/([^/]+)/)
-  if (!match) throw new Error("Substack post URL does not include a post slug")
-  const response = await fetch(`${parsed.protocol}//${parsed.hostname}/api/v1/posts/${match[1]}`, {
-    headers: { "User-Agent": "Mozilla/5.0 (compatible; Noesis/1.0)" },
-    signal: AbortSignal.timeout(15_000),
-  })
-  if (!response.ok) throw new Error(`Could not fetch public post (${response.status})`)
-  const post = (await response.json()) as Record<string, unknown>
-  const body = typeof post.body_text === "string"
-    ? post.body_text
-    : typeof post.body_html === "string"
-      ? htmlToText(post.body_html)
-      : null
-  if (!body) throw new Error("Post has no public text (it may be paywalled)")
-  const author = stringValue(asRecord(post.author), "name") ?? "Unknown"
-  const title = stringValue(post, "title")
-  return {
-    rawText: `${title ? `# ${title}\n\n` : ""}${body}`,
-    author,
-    canonicalUrl: stringValue(post, "canonical_url") ?? url,
-  }
 }
 
 async function queueCandidates(admin: SupabaseClient, integration: IntegrationRow, candidates: Candidate[]) {
@@ -193,14 +165,34 @@ async function processQueuedEntries(admin: SupabaseClient, integration: Integrat
 
   let processed = 0
   for (const event of events || []) {
+    // Claim the event before the slow work. The filter makes the claim atomic, so a manual
+    // sync and the cron job cannot both spend a model call on the same article.
+    const now = Date.now()
+    const { data: claimed, error: claimError } = await admin
+      .from("substack_sync_events")
+      .update({ available_at: new Date(now + EVENT_LEASE_MS).toISOString() })
+      .eq("id", event.id)
+      .eq("status", "queued")
+      .lte("available_at", new Date(now).toISOString())
+      .select("id")
+    if (claimError) throw claimError
+    if (!claimed?.length) continue
+
     try {
-      const post = await fetchPublicPost(event.post_url)
-      const { data: existing } = await admin
+      const fetched = await fetchSubstackPost(event.post_url, { requireSlug: true })
+      const post = {
+        canonicalUrl: fetched.canonicalUrl,
+        author: fetched.author || "Unknown",
+        rawText: `${fetched.title ? `# ${fetched.title}\n\n` : ""}${fetched.text}`.slice(0, MAX_DISTILL_CHARACTERS),
+      }
+      const { data: matches, error: lookupError } = await admin
         .from("knowledge_entries")
         .select("id")
         .eq("user_id", integration.user_id)
         .eq("original_url", post.canonicalUrl)
-        .maybeSingle()
+        .limit(1)
+      if (lookupError) throw lookupError
+      const existing = matches?.[0]
 
       if (existing) {
         await admin.from("substack_sync_events").update({ status: "skipped", knowledge_entry_id: existing.id, processed_at: new Date().toISOString(), error: null }).eq("id", event.id)
@@ -212,9 +204,13 @@ async function processQueuedEntries(admin: SupabaseClient, integration: Integrat
         p_event_id: event.id,
       })
       if (quotaError) throw quotaError
-      if (!reserved) break
+      if (!reserved) {
+        await admin.from("substack_sync_events").update({ available_at: new Date().toISOString() }).eq("id", event.id)
+        break
+      }
 
-      const distilled = await distillContent(post.rawText, "substack", apiKey)
+      // One reservation covers one request, so the client's own retries are off here.
+      const distilled = await distillContent(post.rawText, "substack", apiKey, undefined, { maxRetries: 0 })
       const { data: entry, error: insertError } = await admin.from("knowledge_entries").insert({
         user_id: integration.user_id,
         source_type: "substack",
@@ -229,15 +225,22 @@ async function processQueuedEntries(admin: SupabaseClient, integration: Integrat
       await admin.from("substack_sync_events").update({ status: "processed", knowledge_entry_id: entry.id, processed_at: new Date().toISOString(), error: null }).eq("id", event.id)
       processed += 1
     } catch (error) {
+      console.error(`[substack-sync] event ${event.id} failed:`, error instanceof Error ? error.message : error)
       const attemptCount = event.attempt_count + 1
       await admin.from("substack_sync_events").update({
         status: "failed",
         attempt_count: attemptCount,
         available_at: new Date().toISOString(),
-        error: error instanceof Error ? error.message.slice(0, 500) : "Unknown error",
+        error: publicSyncMessage(error),
         processed_at: new Date().toISOString(),
       }).eq("id", event.id)
     }
+  }
+
+  if (processed > 0) {
+    // Search indexing is best effort: a failure here is picked up by the next save, sync or search.
+    await indexMissingEntries(admin, integration.user_id, apiKey)
+      .catch((error) => console.error("[substack-sync] indexing failed:", error instanceof Error ? error.message : error))
   }
   return processed
 }
@@ -250,7 +253,7 @@ export async function retrySubstackEvent(admin: SupabaseClient, userId: string, 
     .eq("user_id", userId)
     .maybeSingle()
   if (eventError) throw eventError
-  if (!event || event.status !== "failed") throw new Error("Failed sync event not found")
+  if (!event || event.status !== "failed") throw new SubstackError("not_found", "Failed sync event not found")
 
   const { data: integration, error: integrationError } = await admin
     .from("substack_integrations")
@@ -259,8 +262,8 @@ export async function retrySubstackEvent(admin: SupabaseClient, userId: string, 
     .eq("user_id", userId)
     .maybeSingle()
   if (integrationError) throw integrationError
-  if (!integration) throw new Error("Substack integration not found")
-  if (await getRemainingGeminiQuota(admin) === 0) throw new Error("GEMINI_QUOTA_EXHAUSTED")
+  if (!integration) throw new SubstackError("not_found", "Substack integration not found")
+  if (await getRemainingGeminiQuota(admin) === 0) throw quotaExhausted()
 
   const { error: resetError } = await admin
     .from("substack_sync_events")
@@ -279,18 +282,18 @@ export async function retrySubstackEvent(admin: SupabaseClient, userId: string, 
   if (result.status === "queued") {
     const { error: restoreError } = await admin
       .from("substack_sync_events")
-      .update({ status: "failed", error: "GEMINI_QUOTA_EXHAUSTED", processed_at: new Date().toISOString() })
+      .update({ status: "failed", error: quotaExhausted().message, processed_at: new Date().toISOString() })
       .eq("id", event.id)
     if (restoreError) throw restoreError
-    throw new Error("GEMINI_QUOTA_EXHAUSTED")
+    throw quotaExhausted()
   }
 
   return processed
 }
 
 export async function syncSubstackIntegration(admin: SupabaseClient, integration: IntegrationRow) {
-  const cookie = decryptSubstackSession(integration.encrypted_session)
   try {
+    const cookie = decryptSubstackSession(integration.encrypted_session, integration.user_id)
     const sources = [
       ...(integration.sync_likes ? [{ name: "likes", collect: () => collectLikes(integration, cookie) }] : []),
       ...(integration.sync_saves ? [{ name: "saved posts", collect: () => collectSaves(cookie) }] : []),
@@ -298,13 +301,16 @@ export async function syncSubstackIntegration(admin: SupabaseClient, integration
     const sourceResults = await Promise.allSettled(sources.map((source) => source.collect()))
     const sourceErrors = sourceResults.flatMap((result, index) =>
       result.status === "rejected"
-        ? [`${sources[index].name}: ${result.reason instanceof Error ? result.reason.message : "Sync failed"}`]
+        ? [`${sources[index].name}: ${publicSyncMessage(result.reason)}`]
         : []
     )
     const candidates = sourceResults.flatMap((result) => result.status === "fulfilled" ? result.value : [])
 
     if (sources.length > 0 && sourceErrors.length === sources.length) {
-      throw new Error(sourceErrors.join("; "))
+      // Keep the kind: an expired session has to reach the user as "reconnect", not as a passing error.
+      const expired = sourceResults.some((result) => result.status === "rejected" &&
+        result.reason instanceof SubstackError && result.reason.kind === "session_expired")
+      throw new SubstackError(expired ? "session_expired" : "upstream", sourceErrors.join("; "))
     }
 
     await queueCandidates(admin, integration, candidates)
@@ -317,10 +323,10 @@ export async function syncSubstackIntegration(admin: SupabaseClient, integration
     }).eq("id", integration.id)
     return { discovered: candidates.length, processed }
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown sync failure"
+    const expired = error instanceof SubstackError && error.kind === "session_expired"
     await admin.from("substack_integrations").update({
-      status: message === "SUBSTACK_SESSION_EXPIRED" ? "reauth_required" : "active",
-      last_error: message.slice(0, 500),
+      status: expired ? "reauth_required" : "active",
+      last_error: publicSyncMessage(error).slice(0, 500),
       updated_at: new Date().toISOString(),
     }).eq("id", integration.id)
     throw error

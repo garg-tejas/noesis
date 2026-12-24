@@ -3,17 +3,12 @@ import { AIServiceError, distillContent } from "@/services/geminiService"
 import { distillRequestSchema } from "@/lib/validations"
 import { createClient } from "@/lib/supabase/server"
 import { errorResponse } from "@/lib/api/errors"
-import { consumeRateLimit, getClientIp } from "@/lib/api/rate-limit"
+import { enforceRateLimit } from "@/lib/api/enforce-rate-limit"
+import { positiveIntEnv } from "@/lib/env"
 import { createRouteLogger } from "@/lib/api/server-log"
 
-const DISTILL_RATE_LIMIT_MAX_REQUESTS = Number.parseInt(
-  process.env.DISTILL_RATE_LIMIT_MAX_REQUESTS || "12",
-  10
-)
-const DISTILL_RATE_LIMIT_WINDOW_MS = Number.parseInt(
-  process.env.DISTILL_RATE_LIMIT_WINDOW_MS || "60000",
-  10
-)
+const DISTILL_RATE_LIMIT_MAX_REQUESTS = positiveIntEnv("DISTILL_RATE_LIMIT_MAX_REQUESTS", 12)
+const DISTILL_RATE_LIMIT_WINDOW_MS = positiveIntEnv("DISTILL_RATE_LIMIT_WINDOW_MS", 60_000)
 
 export async function POST(request: NextRequest) {
   const log = createRouteLogger("/api/distill")
@@ -30,30 +25,16 @@ export async function POST(request: NextRequest) {
     return errorResponse(401, "UNAUTHORIZED", "Authentication required")
   }
 
-  const rateLimitResult = consumeRateLimit({
+  const limited = await enforceRateLimit({
     namespace: "api:distill",
-    key: `${user.id}:${getClientIp(request)}`,
+    userId: user.id,
+    request,
     limit: DISTILL_RATE_LIMIT_MAX_REQUESTS,
     windowMs: DISTILL_RATE_LIMIT_WINDOW_MS,
+    message: "Too many distillation requests. Please wait before retrying.",
+    log,
   })
-  if (!rateLimitResult.allowed) {
-    log.warn("rate_limit.blocked", {
-      userId: user.id,
-      retryAfterSeconds: rateLimitResult.retryAfterSeconds,
-      durationMs: log.elapsedMs(),
-    })
-    return errorResponse(
-      429,
-      "RATE_LIMITED",
-      "Too many distillation requests. Please wait before retrying.",
-      {
-        retryAfterSeconds: rateLimitResult.retryAfterSeconds,
-        limit: rateLimitResult.limit,
-        windowMs: rateLimitResult.windowMs,
-      },
-      { "Retry-After": rateLimitResult.retryAfterSeconds.toString() }
-    )
-  }
+  if (limited) return limited
 
   try {
     const apiKey = process.env.GEMINI_API_KEY

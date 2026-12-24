@@ -3,7 +3,7 @@
 import type React from "react";
 import { useState, useCallback } from "react";
 import { X, Loader2, Sparkles, AlertCircle, Link } from "lucide-react";
-import { saveEntry } from "../services/storageService";
+import { saveEntry, type NewEntry } from "../services/storageService";
 import type { KnowledgeEntry, SourceType } from "../types";
 import {
   ApiClientError,
@@ -147,15 +147,12 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
 
         const distilledData = payload as KnowledgeEntry["distilled"];
 
-        const newEntry: KnowledgeEntry = {
-          id: crypto.randomUUID(),
+        const newEntry: NewEntry = {
           sourceType,
           originalUrl: url,
           author: author || (sourceType === "youtube" ? "YouTube Video" : "Unknown"),
           rawText: sourceType === "youtube" ? undefined : rawText,
           distilled: distilledData,
-          createdAt: Date.now(),
-          isFavorite: false,
         };
 
         await saveEntry(newEntry);

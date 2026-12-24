@@ -15,21 +15,25 @@ function getEncryptionKey(): Buffer {
   return key
 }
 
-export function encryptSubstackSession(session: string): string {
+/** The owner's ID is authenticated with the ciphertext, so a row copied to another user cannot be decrypted. */
+export function encryptSubstackSession(session: string, userId: string): string {
   const iv = randomBytes(12)
   const cipher = createCipheriv(ALGORITHM, getEncryptionKey(), iv)
+  cipher.setAAD(Buffer.from(userId, "utf8"))
   const encrypted = Buffer.concat([cipher.update(session, "utf8"), cipher.final()])
   const tag = cipher.getAuthTag()
-  return ["v1", iv.toString("base64url"), tag.toString("base64url"), encrypted.toString("base64url")].join(".")
+  return ["v2", iv.toString("base64url"), tag.toString("base64url"), encrypted.toString("base64url")].join(".")
 }
 
-export function decryptSubstackSession(value: string): string {
+/** Reads v2, and v1 rows saved before the owner was bound to the ciphertext. */
+export function decryptSubstackSession(value: string, userId: string): string {
   const [version, ivValue, tagValue, encryptedValue] = value.split(".")
-  if (version !== "v1" || !ivValue || !tagValue || !encryptedValue) {
+  if ((version !== "v1" && version !== "v2") || !ivValue || !tagValue || !encryptedValue) {
     throw new Error("Stored Substack session has an invalid format")
   }
 
-  const decipher = createDecipheriv(ALGORITHM, getEncryptionKey(), Buffer.from(ivValue, "base64url"))
+  const decipher = createDecipheriv(ALGORITHM, getEncryptionKey(), Buffer.from(ivValue, "base64url"), { authTagLength: 16 })
+  if (version === "v2") decipher.setAAD(Buffer.from(userId, "utf8"))
   decipher.setAuthTag(Buffer.from(tagValue, "base64url"))
   return Buffer.concat([
     decipher.update(Buffer.from(encryptedValue, "base64url")),

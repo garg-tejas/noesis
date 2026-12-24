@@ -138,4 +138,26 @@ export interface ContradictionCoverage {
 export interface ContradictionAnalysis {
   contradictions: Contradiction[];
   coverage: ContradictionCoverage;
+  /** Entries that reached a model batch; the review packet covers exactly these. */
+  scheduledEntryIds: string[];
+}
+
+export type TensionVerdict = "open" | "confirmed" | "compatible" | "dismissed";
+
+export interface Tension extends ContradictionInsight {
+  verdict: TensionVerdict;
+  reviewedAt: string | null;
+  quotes: { item1: string; item2: string } | null;
+}
+
+export interface TensionLedger {
+  tensions: Tension[];
+  counts: Record<TensionVerdict, number>;
+  /** Share of reviewed tensions the reader confirmed, or null before the first review. */
+  precision: number | null;
+}
+
+export interface SemanticSearchResult {
+  mode: "hybrid" | "lexical";
+  results: { entry: KnowledgeEntry; matchedBy: ("keywords" | "meaning")[] }[];
 }

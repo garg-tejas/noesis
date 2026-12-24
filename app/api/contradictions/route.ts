@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { AIServiceError, findContradictions } from "@/services/geminiService"
 import {
-  appendContradictionNote,
   getEntriesByIdsForUser,
   saveContradictionsForUser,
 } from "@/services/storageService"
@@ -9,18 +8,28 @@ import { createClient } from "@/lib/supabase/server"
 import { contradictionsRequestSchema } from "@/lib/validations"
 import type { KnowledgeEntry } from "@/types"
 import { errorResponse } from "@/lib/api/errors"
-import { consumeRateLimit, getClientIp } from "@/lib/api/rate-limit"
+import { enforceRateLimit } from "@/lib/api/enforce-rate-limit"
+import { positiveIntEnv } from "@/lib/env"
 import { createRouteLogger } from "@/lib/api/server-log"
 import { createContradictionReview } from "@/lib/contradiction-evidence"
+import { fetchTensionLedger } from "@/lib/server/tension-ledger"
 
-const CONTRADICTION_RATE_LIMIT_MAX_REQUESTS = Number.parseInt(
-  process.env.CONTRADICTION_RATE_LIMIT_MAX_REQUESTS || "5",
-  10
-)
-const CONTRADICTION_RATE_LIMIT_WINDOW_MS = Number.parseInt(
-  process.env.CONTRADICTION_RATE_LIMIT_WINDOW_MS || "300000",
-  10
-)
+const CONTRADICTION_RATE_LIMIT_MAX_REQUESTS = positiveIntEnv("CONTRADICTION_RATE_LIMIT_MAX_REQUESTS", 5)
+const CONTRADICTION_RATE_LIMIT_WINDOW_MS = positiveIntEnv("CONTRADICTION_RATE_LIMIT_WINDOW_MS", 300_000)
+
+/** The tension ledger: stored contradictions, their quotes and the reader's verdicts. */
+export async function GET() {
+  const log = createRouteLogger("/api/contradictions")
+  const supabaseClient = await createClient()
+  const { data: { user }, error: authError } = await supabaseClient.auth.getUser()
+  if (authError || !user) return errorResponse(401, "UNAUTHORIZED", "Authentication required")
+  try {
+    return NextResponse.json(await fetchTensionLedger(supabaseClient, user.id))
+  } catch (error) {
+    log.error("ledger.failed", error, { userId: user.id })
+    return errorResponse(500, "INTERNAL_ERROR", "Failed to load tracked tensions")
+  }
+}
 
 export async function POST(request: NextRequest) {
   const log = createRouteLogger("/api/contradictions")
@@ -37,30 +46,16 @@ export async function POST(request: NextRequest) {
     return errorResponse(401, "UNAUTHORIZED", "Authentication required")
   }
 
-  const rateLimitResult = consumeRateLimit({
+  const limited = await enforceRateLimit({
     namespace: "api:contradictions",
-    key: `${user.id}:${getClientIp(request)}`,
+    userId: user.id,
+    request,
     limit: CONTRADICTION_RATE_LIMIT_MAX_REQUESTS,
     windowMs: CONTRADICTION_RATE_LIMIT_WINDOW_MS,
+    message: "Too many contradiction analysis requests. Please wait before retrying.",
+    log,
   })
-  if (!rateLimitResult.allowed) {
-    log.warn("rate_limit.blocked", {
-      userId: user.id,
-      retryAfterSeconds: rateLimitResult.retryAfterSeconds,
-      durationMs: log.elapsedMs(),
-    })
-    return errorResponse(
-      429,
-      "RATE_LIMITED",
-      "Too many contradiction analysis requests. Please wait before retrying.",
-      {
-        retryAfterSeconds: rateLimitResult.retryAfterSeconds,
-        limit: rateLimitResult.limit,
-        windowMs: rateLimitResult.windowMs,
-      },
-      { "Retry-After": rateLimitResult.retryAfterSeconds.toString() }
-    )
-  }
+  if (limited) return limited
 
   try {
     const apiKey = process.env.GEMINI_API_KEY
@@ -131,7 +126,7 @@ export async function POST(request: NextRequest) {
       entriesMap.set(entry.id, entry)
     })
 
-    const { contradictions, coverage } = await findContradictions(
+    const { contradictions, coverage, scheduledEntryIds } = await findContradictions(
       entries,
       apiKey
     )
@@ -144,47 +139,18 @@ export async function POST(request: NextRequest) {
     )
     const droppedContradictions = contradictions.length - validContradictions.length
 
-    const review = await createContradictionReview(entries, validContradictions, coverage, {
-      configuredModel: process.env.NEXT_PUBLIC_GEMINI_MODEL || "gemini-3-flash-preview",
-    })
+    // Only the entries that reached the model, which keeps the packet bounded for large libraries.
+    const configuredModel = process.env.NEXT_PUBLIC_GEMINI_MODEL || "gemini-3-flash-preview"
+    const review = await createContradictionReview(
+      scheduledEntryIds.map((id) => entriesMap.get(id)!), validContradictions, coverage, { configuredModel }
+    )
 
     const persistence = await saveContradictionsForUser(
       validContradictions,
       user.id,
-      supabaseClient
+      supabaseClient,
+      configuredModel
     )
-
-    for (const contradiction of validContradictions) {
-      const entry1 = entriesMap.get(contradiction.item1_id)
-      const entry2 = entriesMap.get(contradiction.item2_id)
-
-      if (entry1 && entry2) {
-        try {
-          await appendContradictionNote(
-            entry1.id,
-            entry2.id,
-            contradiction.description,
-            entry2.author,
-            supabaseClient
-          )
-
-          await appendContradictionNote(
-            entry2.id,
-            entry1.id,
-            contradiction.description,
-            entry1.author,
-            supabaseClient
-          )
-        } catch (error) {
-          log.error("contradiction_note.append_failed", error, {
-            userId: user.id,
-            entry1Id: entry1.id,
-            entry2Id: entry2.id,
-          })
-          // Continue with other contradictions even if one fails
-        }
-      }
-    }
 
     log.info("request.succeeded", {
       userId: user.id,

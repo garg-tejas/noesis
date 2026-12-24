@@ -4,11 +4,18 @@ import type {
   ContradictionRecord,
   DashboardStats,
   ContradictionInsight,
+  SemanticSearchResult,
   SourceType,
+  TensionLedger,
+  TensionVerdict,
 } from "../types"
 import { createClient } from "@/lib/supabase/client"
-import { createClient as createServerClient } from "@/lib/supabase/server"
+import type { createClient as createServerClient } from "@/lib/supabase/server"
 import { toApiClientError } from "@/lib/api/client-errors"
+import { fetchAllRows } from "@/lib/server/fetch-all-rows"
+
+/** Listed so that search vectors and embeddings, several KB per row, never leave the database. */
+const ENTRY_COLUMNS = "id, source_type, original_url, author, raw_text, distilled, created_at, is_favorite, user_notes"
 
 type KnowledgeEntryDbRow = {
   id: string
@@ -37,15 +44,6 @@ const mapDbRowToEntry = (row: KnowledgeEntryDbRow): KnowledgeEntry => ({
 const normalizeContradictionPair = (item1Id: string, item2Id: string): [string, string] =>
   item1Id < item2Id ? [item1Id, item2Id] : [item2Id, item1Id]
 
-const normalizeContradictionDescription = (description: string): string =>
-  description.trim().replace(/\s+/g, " ").toLowerCase()
-
-const contradictionMapKey = (
-  item1Id: string,
-  item2Id: string,
-  description: string
-): string => `${item1Id}::${item2Id}::${normalizeContradictionDescription(description)}`
-
 const mapDbRowToContradictionRecord = (row: {
   id: string
   user_id: string
@@ -62,28 +60,64 @@ const mapDbRowToContradictionRecord = (row: {
   createdAt: row.created_at,
 })
 
-export const saveEntry = async (entry: KnowledgeEntry): Promise<void> => {
-  const supabase = createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+async function readApiResponse<T>(response: Response, fallbackMessage: string): Promise<T> {
+  const payload: unknown = await response.json().catch(() => null)
+  if (!response.ok) throw toApiClientError(response, payload, fallbackMessage)
+  return payload as T
+}
 
-  if (!user) throw new Error("User not authenticated")
+export type NewEntry = Pick<KnowledgeEntry, "sourceType" | "originalUrl" | "author" | "rawText" | "distilled">
 
-  const { error } = await supabase.from("knowledge_entries").insert({
-    id: entry.id,
-    user_id: user.id,
+/** The server validates the note before it is stored, then indexes it for search. */
+export const saveEntry = async (entry: NewEntry): Promise<{ id: string }> => {
+  const response = await fetch("/api/entries", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(entry),
+  })
+  return readApiResponse(response, "Failed to save entry")
+}
+
+export const createEntryForUser = async (
+  entry: NewEntry,
+  userId: string,
+  supabaseClient: Awaited<ReturnType<typeof createServerClient>>
+): Promise<{ id: string }> => {
+  const { data, error } = await supabaseClient.from("knowledge_entries").insert({
+    user_id: userId,
     source_type: entry.sourceType,
     original_url: entry.originalUrl,
     author: entry.author,
-    raw_text: entry.rawText,
+    raw_text: entry.rawText ?? null,
     distilled: entry.distilled,
-    created_at: new Date(entry.createdAt).toISOString(),
-    is_favorite: entry.isFavorite,
-    user_notes: entry.userNotes,
-  })
-
+  }).select("id").single()
   if (error) throw error
+  return data as { id: string }
+}
+
+export const searchByMeaning = async (
+  query: string,
+  options: { sourceFilter?: SourceType | "all"; minQualityScore?: number } = {},
+  requestOptions: EntriesRequestOptions = {}
+): Promise<SemanticSearchResult> => {
+  const params = new URLSearchParams({
+    q: query,
+    sourceFilter: options.sourceFilter ?? "all",
+    minQualityScore: String(options.minQualityScore ?? 0),
+  })
+  const response = await fetch(`/api/search?${params}`, { signal: requestOptions.signal })
+  return readApiResponse(response, "Search failed")
+}
+
+export const getTensionLedger = async (signal?: AbortSignal): Promise<TensionLedger> =>
+  readApiResponse(await fetch("/api/contradictions", { signal }), "Failed to load tracked tensions")
+
+export const reviewTension = async (id: string, verdict: TensionVerdict): Promise<void> => {
+  await readApiResponse(await fetch(`/api/contradictions/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ verdict }),
+  }), "Failed to save the verdict")
 }
 
 export interface PaginationOptions {
@@ -264,6 +298,7 @@ export const searchEntriesForUser = async (
       .select(select, countOpts)
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
+      .order("id")
 
     if (sourceFilter !== "all") {
       q = q.eq("source_type", sourceFilter)
@@ -273,7 +308,7 @@ export const searchEntriesForUser = async (
   }
 
   if (!needsMemoryFilter) {
-    const countHead = await buildFilteredSelect("*", { count: "exact", head: true })
+    const countHead = await buildFilteredSelect("id", { count: "exact", head: true })
     if (countHead.error) throw countHead.error
     const total = countHead.count ?? 0
     const totalPages = total > 0 ? Math.ceil(total / limit) : 0
@@ -281,18 +316,14 @@ export const searchEntriesForUser = async (
     const from = (safePage - 1) * limit
     const to = from + limit - 1
 
-    const { data, error } = await buildFilteredSelect("*").range(from, to)
+    const { data, error } = await buildFilteredSelect(ENTRY_COLUMNS).range(from, to)
 
     if (error) throw error
 
     const mapped = ((data || []) as unknown as KnowledgeEntryDbRow[]).map(mapDbRowToEntry)
 
-    const { data: tagRows, error: tagError } = await buildFilteredSelect("distilled")
-
-    if (tagError) throw tagError
-
     const availableTags = collectAvailableTagsFromDistilledOnly(
-      (tagRows || []) as unknown as Array<{ distilled: KnowledgeEntry["distilled"] | null }>
+      await fetchAllRows((from, to) => buildFilteredSelect("distilled").range(from, to))
     )
 
     return {
@@ -308,11 +339,8 @@ export const searchEntriesForUser = async (
     }
   }
 
-  const { data, error } = await buildFilteredSelect("*")
-
-  if (error) throw error
-
-  const allEntries = ((data || []) as unknown as KnowledgeEntryDbRow[]).map(mapDbRowToEntry)
+  const rows = await fetchAllRows<KnowledgeEntryDbRow>((from, to) => buildFilteredSelect(ENTRY_COLUMNS).range(from, to))
+  const allEntries = rows.map(mapDbRowToEntry)
   const { filteredEntries, availableTags } = applyEntryFilters(allEntries, options)
 
   return paginateEntries(filteredEntries, page, limit, availableTags)
@@ -472,14 +500,49 @@ export const getEntriesByIdsForUser = async (
   if (entryIds.length === 0) return []
 
   const uniqueEntryIds = Array.from(new Set(entryIds))
-  const { data, error } = await supabaseClient
-    .from("knowledge_entries")
-    .select("*")
-    .eq("user_id", userId)
-    .in("id", uniqueEntryIds)
+  const entries: KnowledgeEntry[] = []
+  // IDs travel in the query string, so long lists are split to stay under URL limits.
+  for (let start = 0; start < uniqueEntryIds.length; start += 100) {
+    const { data, error } = await supabaseClient
+      .from("knowledge_entries")
+      .select(ENTRY_COLUMNS)
+      .eq("user_id", userId)
+      .in("id", uniqueEntryIds.slice(start, start + 100))
+    if (error) throw error
+    entries.push(...((data || []) as KnowledgeEntryDbRow[]).map(mapDbRowToEntry))
+  }
+  return entries
+}
 
+/** Hybrid ranking runs in Postgres under the caller's row level security. */
+export const hybridSearchForUser = async (
+  options: { query: string; embedding: number[] | null; embeddingModel: string; sourceFilter: SourceType | "all"; minQualityScore: number; limit: number },
+  userId: string,
+  supabaseClient: Awaited<ReturnType<typeof createServerClient>>
+): Promise<SemanticSearchResult["results"]> => {
+  const { data, error } = await supabaseClient.rpc("search_entries_hybrid", {
+    p_query: options.query,
+    p_embedding: options.embedding ? JSON.stringify(options.embedding) : null,
+    p_embedding_model: options.embeddingModel,
+    p_source: options.sourceFilter === "all" ? null : options.sourceFilter,
+    p_min_quality: options.minQualityScore,
+    p_limit: options.limit,
+  })
   if (error) throw error
-  return (data || []).map(mapDbRowToEntry)
+  const hits = (data || []) as { id: string; lexical_rank: number | null; semantic_rank: number | null }[]
+  const entries = new Map((await getEntriesByIdsForUser(hits.map((hit) => hit.id), userId, supabaseClient))
+    .map((entry) => [entry.id, entry]))
+  return hits.flatMap((hit) => {
+    const entry = entries.get(hit.id)
+    if (!entry) return []
+    return [{
+      entry,
+      matchedBy: [
+        ...(hit.lexical_rank !== null ? ["keywords" as const] : []),
+        ...(hit.semantic_rank !== null ? ["meaning" as const] : []),
+      ],
+    }]
+  })
 }
 
 export interface PersistContradictionsResult {
@@ -488,92 +551,49 @@ export interface PersistContradictionsResult {
   records: ContradictionRecord[]
 }
 
+/**
+ * Stores one row per entry pair. A pair that is already stored keeps its first
+ * description, its evidence and any verdict: a rescan never undoes a review.
+ */
 export const saveContradictionsForUser = async (
   contradictions: Contradiction[],
   userId: string,
-  supabaseClient: Awaited<ReturnType<typeof createServerClient>>
+  supabaseClient: Awaited<ReturnType<typeof createServerClient>>,
+  configuredModel: string | null = null
 ): Promise<PersistContradictionsResult> => {
-  if (contradictions.length === 0) {
-    return { created: 0, skipped: 0, records: [] }
-  }
-
-  const normalizedCandidates = new Map<
-    string,
-    { user_id: string; item1_id: string; item2_id: string; description: string }
-  >()
-
+  const candidates = new Map<string, Record<string, unknown>>()
   for (const contradiction of contradictions) {
-    if (contradiction.item1_id === contradiction.item2_id) continue
+    const description = contradiction.description.trim()
+    if (contradiction.item1_id === contradiction.item2_id || !description) continue
+    const [item1Id, item2Id] = normalizeContradictionPair(contradiction.item1_id, contradiction.item2_id)
+    const key = `${item1Id}::${item2Id}`
+    if (candidates.has(key)) continue
 
-    const trimmedDescription = contradiction.description.trim()
-    if (!trimmedDescription) continue
-
-    const [item1Id, item2Id] = normalizeContradictionPair(
-      contradiction.item1_id,
-      contradiction.item2_id
-    )
-    const key = contradictionMapKey(item1Id, item2Id, trimmedDescription)
-
-    if (!normalizedCandidates.has(key)) {
-      normalizedCandidates.set(key, {
-        user_id: userId,
-        item1_id: item1Id,
-        item2_id: item2Id,
-        description: trimmedDescription,
-      })
-    }
-  }
-
-  if (normalizedCandidates.size === 0) {
-    return { created: 0, skipped: contradictions.length, records: [] }
-  }
-
-  const candidateValues = Array.from(normalizedCandidates.values())
-  const relatedEntryIds = Array.from(
-    new Set(candidateValues.flatMap((candidate) => [candidate.item1_id, candidate.item2_id]))
-  )
-
-  const { data: existingRows, error: existingError } = await supabaseClient
-    .from("contradictions")
-    .select("id, user_id, item1_id, item2_id, description, created_at")
-    .eq("user_id", userId)
-    .in("item1_id", relatedEntryIds)
-    .in("item2_id", relatedEntryIds)
-
-  if (existingError) throw existingError
-
-  const existingKeys = new Set(
-    (existingRows || []).map((row) => {
-      const [item1Id, item2Id] = normalizeContradictionPair(row.item1_id, row.item2_id)
-      return contradictionMapKey(item1Id, item2Id, row.description)
+    // The quotes follow their entries when the pair is put in canonical order.
+    const swapped = item1Id !== contradiction.item1_id
+    const { source1, source2 } = contradiction.evidence ?? {}
+    candidates.set(key, {
+      user_id: userId,
+      item1_id: item1Id,
+      item2_id: item2Id,
+      description,
+      evidence: source1 && source2
+        ? { quote1: (swapped ? source2 : source1).quote, quote2: (swapped ? source1 : source2).quote }
+        : null,
+      configured_model: configuredModel,
     })
-  )
-
-  const toInsert = candidateValues.filter((candidate) => {
-    const key = contradictionMapKey(
-      candidate.item1_id,
-      candidate.item2_id,
-      candidate.description
-    )
-    return !existingKeys.has(key)
-  })
-
-  if (toInsert.length === 0) {
-    return { created: 0, skipped: candidateValues.length, records: [] }
   }
+  if (candidates.size === 0) return { created: 0, skipped: contradictions.length, records: [] }
 
-  const { data: insertedRows, error: insertError } = await supabaseClient
+  // The unique index decides what is new, so two scans running at once cannot store a pair twice.
+  const { data, error } = await supabaseClient
     .from("contradictions")
-    .insert(toInsert)
+    .upsert([...candidates.values()], { onConflict: "user_id,item1_id,item2_id", ignoreDuplicates: true })
     .select("id, user_id, item1_id, item2_id, description, created_at")
+  if (error) throw error
 
-  if (insertError) throw insertError
-
-  return {
-    created: insertedRows?.length || 0,
-    skipped: candidateValues.length - (insertedRows?.length || 0),
-    records: (insertedRows || []).map(mapDbRowToContradictionRecord),
-  }
+  const records = (data || []).map(mapDbRowToContradictionRecord)
+  return { created: records.length, skipped: candidates.size - records.length, records }
 }
 
 export const deleteEntry = async (id: string): Promise<void> => {
@@ -606,51 +626,3 @@ export const toggleFavorite = async (id: string): Promise<void> => {
 
   if (error) throw error
 }
-
-/**
- * Appends a contradiction note to an entry's user notes.
- * Avoids duplicates by checking if the contradiction is already mentioned.
- * Server-side only (used in API routes).
- */
-export const appendContradictionNote = async (
-  entryId: string,
-  otherEntryId: string,
-  contradictionDescription: string,
-  otherEntryAuthor: string,
-  supabaseClient: Awaited<ReturnType<typeof createServerClient>>
-): Promise<void> => {
-  const { data: entry, error: fetchError } = await supabaseClient
-    .from("knowledge_entries")
-    .select("user_notes")
-    .eq("id", entryId)
-    .single()
-
-  if (fetchError) throw fetchError
-  if (!entry) throw new Error("Entry not found")
-
-  const existingNotes = entry.user_notes || ""
-  const contradictionMarker = "CONTRADICTION"
-
-  if (
-    existingNotes.includes(contradictionMarker) &&
-    existingNotes.includes(otherEntryId) &&
-    existingNotes.includes(contradictionDescription)
-  ) {
-    return
-  }
-
-  const timestamp = new Date().toLocaleDateString()
-  const contradictionNote = `\n\n${contradictionMarker} (${timestamp})\nContradicts: ${otherEntryAuthor}\n${contradictionDescription}\n---`
-
-  const updatedNotes = existingNotes.trim() 
-    ? `${existingNotes}${contradictionNote}`
-    : contradictionNote.trim()
-
-  const { error: updateError } = await supabaseClient
-    .from("knowledge_entries")
-    .update({ user_notes: updatedNotes })
-    .eq("id", entryId)
-
-  if (updateError) throw updateError
-}
-

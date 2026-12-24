@@ -1,12 +1,22 @@
+import { createHash, timingSafeEqual } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { syncSubstackIntegration } from "@/services/substack-sync-service"
+import { publicSyncMessage, syncSubstackIntegration } from "@/services/substack-sync-service"
 import { errorResponse } from "@/lib/api/errors"
 import { createRouteLogger } from "@/lib/api/server-log"
 
+// Hashing first gives timingSafeEqual inputs of equal length.
+const digest = (value: string) => createHash("sha256").update(value).digest()
+
+function isCronRequest(request: NextRequest): boolean {
+  const secret = process.env.CRON_SECRET
+  return Boolean(secret) &&
+    timingSafeEqual(digest(request.headers.get("authorization") ?? ""), digest(`Bearer ${secret}`))
+}
+
 export async function GET(request: NextRequest) {
   const log = createRouteLogger("/api/cron/substack-sync")
-  if (!process.env.CRON_SECRET || request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!isCronRequest(request)) {
     return errorResponse(401, "UNAUTHORIZED", "Invalid cron authorization")
   }
 
@@ -24,7 +34,7 @@ export async function GET(request: NextRequest) {
         results.push({ integrationId: integration.id, ...(await syncSubstackIntegration(admin, integration)) })
       } catch (error) {
         log.error("cron.integration_failed", error, { integrationId: integration.id })
-        results.push({ integrationId: integration.id, error: error instanceof Error ? error.message : "Sync failed" })
+        results.push({ integrationId: integration.id, error: publicSyncMessage(error) })
       }
     }
     log.info("cron.completed", { integrationCount: results.length })

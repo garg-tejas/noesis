@@ -2,11 +2,13 @@
 
 import type React from "react"
 import { SourceComparisonEvidence } from "@/components/SourceComparisonEvidence"
-import { useEffect, useRef, useState } from "react"
+import Link from "next/link"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { X, Loader2, GitCompareArrows, AlertTriangle } from "lucide-react"
 import type { KnowledgeEntry, Contradiction, ContradictionCoverage } from "../types"
 import { ApiClientError, toApiClientError, toUserFacingErrorMessage } from "@/lib/api/client-errors"
 import { useRouter } from "next/navigation"
+import { MAX_COMPARISON_ENTRIES } from "@/lib/contradiction-candidates"
 import { contradictionRequestKey, scheduleAbortableRequest } from "@/lib/request-lifecycle"
 import type { ContradictionReview } from "@/lib/contradiction-evidence"
 
@@ -17,7 +19,9 @@ interface ContradictionModalProps {
   onAnalyzed?: () => void
 }
 
-const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClose, entries, onAnalyzed }) => {
+const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClose, entries: allEntries, onAnalyzed }) => {
+  // The library arrives newest first, so the cap keeps the most recent sources.
+  const entries = useMemo(() => allEntries.slice(0, MAX_COMPARISON_ENTRIES), [allEntries])
   const router = useRouter()
   const canCompare = new Set(entries.map((entry) => entry.id)).size >= 2
   const [contradictions, setContradictions] = useState<Contradiction[]>([])
@@ -161,6 +165,7 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClos
                 Checked {coverage.analyzedPairs} of {coverage.candidatePairs} candidate pairs across {coverage.analyzedEntries} of {coverage.totalEntries} entries.
                 {" "}Only entries sharing a nonempty topic tag are candidates; entries without shared tags were not compared.
               </p>
+              {allEntries.length > entries.length ? <p className="mt-1">Your library has {allEntries.length} sources. This scan covers the {entries.length} most recent.</p> : null}
               {!coverage.complete ? (
                 <p className="mt-1">
                   {coverage.skippedPairs - (coverage.sourceUnavailablePairs ?? 0)} pairs were skipped at the analysis limit; {coverage.sourceUnavailablePairs ?? 0} lack stored source text; {coverage.failedPairs} could not be checked because a request failed.
@@ -202,7 +207,7 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClos
             <div className="space-y-4">
               <p className="text-sm text-gray-600 mb-4 bg-white p-3 rounded border border-gray-200">
                 Found <strong>{contradictions.length}</strong> potential conflicts. Reviewing these can help refine your
-                mental models.
+                mental models. They are saved to your <Link href="/dashboard/tensions" className="underline underline-offset-4">tension ledger</Link>, where you can record a verdict.
               </p>
               <SourceComparisonEvidence contradictions={contradictions} entries={entries} />
             </div>
