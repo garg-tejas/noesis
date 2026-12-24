@@ -27,3 +27,7 @@ skill/
 
 *.json
 !vercel.json
+!package.json
+!tsconfig.json
+!components.json
+!evals/results/*.json
