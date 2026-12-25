@@ -31,3 +31,6 @@ skill/
 !tsconfig.json
 !components.json
 !evals/results/*.json
+
+# written by `next dev`
+AGENTS.md
