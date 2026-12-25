@@ -48,7 +48,6 @@ export interface ConsumeRateLimitResult {
   limit: number
   remaining: number
   retryAfterSeconds: number
-  resetAt: number
   windowMs: number
 }
 
@@ -81,7 +80,6 @@ export const consumeRateLimit = (
       limit,
       remaining: 0,
       retryAfterSeconds,
-      resetAt: bucket.resetAt,
       windowMs,
     }
   }
@@ -94,7 +92,6 @@ export const consumeRateLimit = (
     limit,
     remaining: Math.max(0, limit - bucket.count),
     retryAfterSeconds: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)),
-    resetAt: bucket.resetAt,
     windowMs,
   }
 }

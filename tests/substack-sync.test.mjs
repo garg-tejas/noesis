@@ -130,6 +130,20 @@ test("a double-clicked retry runs once and does not blame the quota", async () =
   assert.equal((await events())[0].status, "processed")
 })
 
+test("a retry refused by the quota makes no model call and keeps the article's own error", async () => {
+  const integration = await connected()
+  feed.likes.items = [like("one")]
+  app.generate = () => { throw Object.assign(new Error("down"), { status: 503 }) }
+  await syncSubstackIntegration(app.adminClient(), integration)
+  const failed = await events()
+  const { rows: [{ id }] } = await db.query("select id from substack_sync_events")
+  await db.query("insert into substack_gemini_requests (event_id) select $1 from generate_series(1, 5)", [id])
+  app.calls.generate.length = 0
+  await assert.rejects(retrySubstackEvent(app.adminClient(), ALICE, id), /quota reached/)
+  assert.equal(app.calls.generate.length, 0)
+  assert.deepEqual(await events(), failed)
+})
+
 test("disconnecting erases the stored session", async () => {
   await connected()
   assert.equal((await call(disconnect, { method: "DELETE" })).status, 200)

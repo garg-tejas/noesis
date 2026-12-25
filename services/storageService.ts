@@ -1,7 +1,6 @@
 import type {
   KnowledgeEntry,
   Contradiction,
-  ContradictionRecord,
   DashboardStats,
   SemanticSearchResult,
   SourceType,
@@ -42,22 +41,6 @@ const mapDbRowToEntry = (row: KnowledgeEntryDbRow): KnowledgeEntry => ({
 
 const normalizeContradictionPair = (item1Id: string, item2Id: string): [string, string] =>
   item1Id < item2Id ? [item1Id, item2Id] : [item2Id, item1Id]
-
-const mapDbRowToContradictionRecord = (row: {
-  id: string
-  user_id: string
-  item1_id: string
-  item2_id: string
-  description: string
-  created_at: string
-}): ContradictionRecord => ({
-  id: row.id,
-  userId: row.user_id,
-  item1Id: row.item1_id,
-  item2Id: row.item2_id,
-  description: row.description,
-  createdAt: row.created_at,
-})
 
 async function readApiResponse<T>(response: Response, fallbackMessage: string): Promise<T> {
   const payload: unknown = await response.json().catch(() => null)
@@ -120,12 +103,9 @@ export const reviewTension = async (id: string, verdict: TensionVerdict): Promis
   }), "Failed to save the verdict")
 }
 
-export interface PaginationOptions {
+export interface EntryQueryOptions {
   page?: number
   limit?: number
-}
-
-export interface EntryQueryOptions extends PaginationOptions {
   searchQuery?: string
   minQualityScore?: number
   selectedTags?: string[]
@@ -133,8 +113,8 @@ export interface EntryQueryOptions extends PaginationOptions {
   showLowQuality?: boolean
 }
 
-export interface PaginatedResult<T> {
-  data: T[]
+export interface EntrySearchResult {
+  data: KnowledgeEntry[]
   pagination: {
     page: number
     limit: number
@@ -142,116 +122,16 @@ export interface PaginatedResult<T> {
     totalPages: number
     hasMore: boolean
   }
-}
-
-export interface EntrySearchResult extends PaginatedResult<KnowledgeEntry> {
   availableTags: string[]
 }
 
 const normalizeTag = (tag: string) => tag.trim().toLowerCase()
 
-const matchesSearchQuery = (entry: KnowledgeEntry, searchQuery: string): boolean => {
-  const q = searchQuery.toLowerCase()
+const matchesSearchQuery = ({ distilled, author, userNotes, rawText }: KnowledgeEntry, query: string): boolean =>
+  [distilled.context, author, userNotes ?? "", rawText ?? "", ...distilled.core_ideas, ...distilled.actionables, ...distilled.tags]
+    .some((field) => field.toLowerCase().includes(query.toLowerCase()))
 
-  if (
-    entry.distilled.context.toLowerCase().includes(q) ||
-    entry.author.toLowerCase().includes(q) ||
-    (entry.userNotes || "").toLowerCase().includes(q) ||
-    (entry.rawText || "").toLowerCase().includes(q)
-  ) {
-    return true
-  }
-
-  for (const idea of entry.distilled.core_ideas) {
-    if (idea.toLowerCase().includes(q)) return true
-  }
-
-  for (const actionable of entry.distilled.actionables) {
-    if (actionable.toLowerCase().includes(q)) return true
-  }
-
-  for (const tag of entry.distilled.tags) {
-    if (tag.toLowerCase().includes(q)) return true
-  }
-
-  return false
-}
-
-const applyEntryFilters = (
-  entries: KnowledgeEntry[],
-  options: EntryQueryOptions
-): { filteredEntries: KnowledgeEntry[]; availableTags: string[] } => {
-  const searchQuery = options.searchQuery?.trim() || ""
-  const minQualityScore = options.minQualityScore ?? 0
-  const showLowQuality = options.showLowQuality ?? false
-  const sourceFilter = options.sourceFilter ?? "all"
-  const selectedTagKeys = Array.from(
-    new Set((options.selectedTags || []).map(normalizeTag).filter(Boolean))
-  )
-
-  const effectiveMinQualityScore = Math.max(
-    minQualityScore,
-    showLowQuality ? 0 : 40
-  )
-
-  const baseEntries = entries.filter((entry) => {
-    if (entry.distilled.quality_score < effectiveMinQualityScore) return false
-    if (sourceFilter !== "all" && entry.sourceType !== sourceFilter) return false
-    if (searchQuery && !matchesSearchQuery(entry, searchQuery)) return false
-    return true
-  })
-
-  const availableTagMap = new Map<string, string>()
-  baseEntries.forEach((entry) => {
-    entry.distilled.tags.forEach((tag) => {
-      const key = normalizeTag(tag)
-      if (key && !availableTagMap.has(key)) {
-        availableTagMap.set(key, tag)
-      }
-    })
-  })
-  const availableTags = Array.from(availableTagMap.values()).sort((a, b) =>
-    a.localeCompare(b)
-  )
-
-  if (selectedTagKeys.length === 0) {
-    return { filteredEntries: baseEntries, availableTags }
-  }
-
-  const selectedTagSet = new Set(selectedTagKeys)
-  const filteredEntries = baseEntries.filter((entry) =>
-    entry.distilled.tags.some((tag) => selectedTagSet.has(normalizeTag(tag)))
-  )
-
-  return { filteredEntries, availableTags }
-}
-
-const paginateEntries = (
-  entries: KnowledgeEntry[],
-  page: number,
-  limit: number,
-  availableTags: string[]
-): EntrySearchResult => {
-  const total = entries.length
-  const totalPages = total > 0 ? Math.ceil(total / limit) : 0
-  const safePage = totalPages === 0 ? 1 : Math.min(page, totalPages)
-  const offset = (safePage - 1) * limit
-  const data = entries.slice(offset, offset + limit)
-
-  return {
-    data,
-    availableTags,
-    pagination: {
-      page: safePage,
-      limit,
-      total,
-      totalPages,
-      hasMore: safePage < totalPages,
-    },
-  }
-}
-
-const collectAvailableTagsFromDistilledOnly = (
+const collectAvailableTags = (
   rows: Array<{ distilled: KnowledgeEntry["distilled"] | null }>
 ): string[] => {
   const availableTagMap = new Map<string, string>()
@@ -269,24 +149,20 @@ const collectAvailableTagsFromDistilledOnly = (
   return Array.from(availableTagMap.values()).sort((a, b) => a.localeCompare(b))
 }
 
+/** A page past the end becomes the last page. */
+const pageOf = (requestedPage: number, limit: number, total: number): EntrySearchResult["pagination"] => {
+  const totalPages = Math.ceil(total / limit)
+  const page = Math.max(1, Math.min(requestedPage, totalPages))
+  return { page, limit, total, totalPages, hasMore: page < totalPages }
+}
+
 export const searchEntriesForUser = async (
-  options: EntryQueryOptions,
+  options: Required<EntryQueryOptions>,
   userId: string,
   supabaseClient: Awaited<ReturnType<typeof createServerClient>>
 ): Promise<EntrySearchResult> => {
-  const page = options.page ?? 1
-  const limit = options.limit ?? 20
-  const searchQuery = options.searchQuery?.trim() || ""
-  const selectedTags = options.selectedTags ?? []
-  const needsMemoryFilter = searchQuery.length > 0 || selectedTags.length > 0
-
-  const minQualityScore = options.minQualityScore ?? 0
-  const showLowQuality = options.showLowQuality ?? false
-  const sourceFilter = options.sourceFilter ?? "all"
-  const effectiveMinQualityScore = Math.max(
-    minQualityScore,
-    showLowQuality ? 0 : 40
-  )
+  const { page, limit, searchQuery, selectedTags, sourceFilter } = options
+  const effectiveMinQualityScore = Math.max(options.minQualityScore, options.showLowQuality ? 0 : 40)
 
   const buildFilteredSelect = (select: string, countOpts?: { count: "exact"; head?: boolean }) => {
     let q = supabaseClient
@@ -303,43 +179,38 @@ export const searchEntriesForUser = async (
     return q.gte("distilled->quality_score", effectiveMinQualityScore)
   }
 
-  if (!needsMemoryFilter) {
+  if (!searchQuery && !selectedTags.length) {
     const countHead = await buildFilteredSelect("id", { count: "exact", head: true })
     if (countHead.error) throw countHead.error
-    const total = countHead.count ?? 0
-    const totalPages = total > 0 ? Math.ceil(total / limit) : 0
-    const safePage = totalPages === 0 ? 1 : Math.min(page, totalPages)
-    const from = (safePage - 1) * limit
-    const to = from + limit - 1
+    const pagination = pageOf(page, limit, countHead.count ?? 0)
+    const start = (pagination.page - 1) * limit
 
-    const { data, error } = await buildFilteredSelect(ENTRY_COLUMNS).range(from, to)
-
+    const { data, error } = await buildFilteredSelect(ENTRY_COLUMNS).range(start, start + limit - 1)
     if (error) throw error
 
-    const mapped = ((data || []) as unknown as KnowledgeEntryDbRow[]).map(mapDbRowToEntry)
-
-    const availableTags = collectAvailableTagsFromDistilledOnly(
-      await fetchAllRows((from, to) => buildFilteredSelect("distilled").range(from, to))
-    )
-
     return {
-      data: mapped,
-      availableTags,
-      pagination: {
-        page: safePage,
-        limit,
-        total,
-        totalPages,
-        hasMore: safePage < totalPages,
-      },
+      data: ((data || []) as unknown as KnowledgeEntryDbRow[]).map(mapDbRowToEntry),
+      availableTags: collectAvailableTags(
+        await fetchAllRows((from, to) => buildFilteredSelect("distilled").range(from, to))
+      ),
+      pagination,
     }
   }
 
   const rows = await fetchAllRows<KnowledgeEntryDbRow>((from, to) => buildFilteredSelect(ENTRY_COLUMNS).range(from, to))
-  const allEntries = rows.map(mapDbRowToEntry)
-  const { filteredEntries, availableTags } = applyEntryFilters(allEntries, options)
+  const searched = rows.map(mapDbRowToEntry).filter((entry) => !searchQuery || matchesSearchQuery(entry, searchQuery))
+  const selected = new Set(selectedTags.map(normalizeTag))
+  const matches = selected.size
+    ? searched.filter((entry) => entry.distilled.tags.some((tag) => selected.has(normalizeTag(tag))))
+    : searched
+  const pagination = pageOf(page, limit, matches.length)
+  const start = (pagination.page - 1) * limit
 
-  return paginateEntries(filteredEntries, page, limit, availableTags)
+  return {
+    data: matches.slice(start, start + limit),
+    availableTags: collectAvailableTags(searched),
+    pagination,
+  }
 }
 
 const entryQueryString = (options: EntryQueryOptions): string => {
@@ -389,17 +260,14 @@ export const getEntriesByIdsForUser = async (
   userId: string,
   supabaseClient: Awaited<ReturnType<typeof createServerClient>>
 ): Promise<KnowledgeEntry[]> => {
-  if (entryIds.length === 0) return []
-
-  const uniqueEntryIds = Array.from(new Set(entryIds))
   const entries: KnowledgeEntry[] = []
   // IDs travel in the query string, so long lists are split to stay under URL limits.
-  for (let start = 0; start < uniqueEntryIds.length; start += 100) {
+  for (let start = 0; start < entryIds.length; start += 100) {
     const { data, error } = await supabaseClient
       .from("knowledge_entries")
       .select(ENTRY_COLUMNS)
       .eq("user_id", userId)
-      .in("id", uniqueEntryIds.slice(start, start + 100))
+      .in("id", entryIds.slice(start, start + 100))
     if (error) throw error
     entries.push(...((data || []) as KnowledgeEntryDbRow[]).map(mapDbRowToEntry))
   }
@@ -441,7 +309,6 @@ export const hybridSearchForUser = async (
 export interface PersistContradictionsResult {
   created: number
   skipped: number
-  records: ContradictionRecord[]
 }
 
 /**
@@ -456,8 +323,6 @@ export const saveContradictionsForUser = async (
 ): Promise<PersistContradictionsResult> => {
   const candidates = new Map<string, Record<string, unknown>>()
   for (const contradiction of contradictions) {
-    const description = contradiction.description.trim()
-    if (contradiction.item1_id === contradiction.item2_id || !description) continue
     const [item1Id, item2Id] = normalizeContradictionPair(contradiction.item1_id, contradiction.item2_id)
     const key = `${item1Id}::${item2Id}`
     if (candidates.has(key)) continue
@@ -469,24 +334,23 @@ export const saveContradictionsForUser = async (
       user_id: userId,
       item1_id: item1Id,
       item2_id: item2Id,
-      description,
+      description: contradiction.description,
       evidence: source1 && source2
         ? { quote1: (swapped ? source2 : source1).quote, quote2: (swapped ? source1 : source2).quote }
         : null,
       configured_model: configuredModel,
     })
   }
-  if (candidates.size === 0) return { created: 0, skipped: contradictions.length, records: [] }
+  if (candidates.size === 0) return { created: 0, skipped: 0 }
 
   // The unique index decides what is new, so two scans running at once cannot store a pair twice.
   const { data, error } = await supabaseClient
     .from("contradictions")
     .upsert([...candidates.values()], { onConflict: "user_id,item1_id,item2_id", ignoreDuplicates: true })
-    .select("id, user_id, item1_id, item2_id, description, created_at")
+    .select("id")
   if (error) throw error
 
-  const records = (data || []).map(mapDbRowToContradictionRecord)
-  return { created: records.length, skipped: candidates.size - records.length, records }
+  return { created: data.length, skipped: candidates.size - data.length }
 }
 
 export const deleteEntry = async (id: string): Promise<void> => {

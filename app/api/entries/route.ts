@@ -11,15 +11,8 @@ export async function GET(request: NextRequest) {
   log.info("request.received")
 
   const supabaseClient = await createClient()
-  const {
-    data: { user },
-    error: authError,
-  } = await supabaseClient.auth.getUser()
-
-  if (authError || !user) {
-    log.warn("auth.failed", { durationMs: log.elapsedMs() })
-    return errorResponse(401, "UNAUTHORIZED", "Authentication required")
-  }
+  const { data: { user }, error: authError } = await supabaseClient.auth.getUser()
+  if (authError || !user) return errorResponse(401, "UNAUTHORIZED", "Authentication required")
 
   try {
     const parseResult = parseEntriesQuery(request.nextUrl.searchParams)
@@ -71,13 +64,7 @@ export async function POST(request: NextRequest) {
   const { data: { user }, error: authError } = await supabaseClient.auth.getUser()
   if (authError || !user) return errorResponse(401, "UNAUTHORIZED", "Authentication required")
 
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return errorResponse(400, "BAD_REQUEST", "Malformed JSON body")
-  }
-  const parsed = createEntrySchema.safeParse(body)
+  const parsed = createEntrySchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return errorResponse(400, "VALIDATION_FAILED", "Invalid entry", parsed.error.flatten())
 
   try {

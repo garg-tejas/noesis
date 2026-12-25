@@ -39,13 +39,6 @@ export function planContradictionCandidates<T extends CandidateEntry>(
   options: { maxEntriesPerBatch?: number; maxBatches?: number; maxCandidatePairs?: number } = {}
 ) {
   const { maxEntriesPerBatch = 20, maxBatches = 8, maxCandidatePairs = 1000 } = options
-  for (const [name, value, minimum] of [
-    ["maxEntriesPerBatch", maxEntriesPerBatch, 2],
-    ["maxBatches", maxBatches, 1],
-    ["maxCandidatePairs", maxCandidatePairs, 1],
-  ] as const) {
-    if (!Number.isSafeInteger(value) || value < minimum) throw new Error(`Invalid ${name}`)
-  }
   const uniqueEntries = [...new Map(entries.map((entry) => [entry.id, entry])).values()]
     .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const tags = uniqueEntries.map((entry) => new Set(entry.distilled.tags

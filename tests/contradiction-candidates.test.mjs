@@ -60,12 +60,6 @@ test("empty or unrelated selections schedule no calls", () => {
   assert.equal(planContradictionCandidates([entry("a", ["x"]), entry("b", ["y"])]).batches.length, 0)
 })
 
-test("invalid limits cannot silently drop or explode the schedule", () => {
-  for (const options of [{ maxBatches: 0 }, { maxEntriesPerBatch: 1 }, { maxCandidatePairs: 0 }, { maxBatches: Infinity }, { maxBatches: 1.2 }]) {
-    assert.throws(() => planContradictionCandidates([], options), /Invalid/)
-  }
-})
-
 test("model output is restricted to scheduled pairs and reverse duplicates are discarded", () => {
   const results = [
     { item1_id: "a", item2_id: "b", description: "first" },

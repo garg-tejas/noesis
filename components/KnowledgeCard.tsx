@@ -45,7 +45,6 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
   const createdDateIso = hasCreatedDate ? createdDate.toISOString() : undefined
   const createdDateLabel = hasCreatedDate ? sourceDateFormatter.format(createdDate) : "Date not recorded"
 
-  // Auto-resize textarea
   useEffect(() => {
     if (isExpanded && textareaRef.current) {
       textareaRef.current.style.height = "auto"
@@ -53,10 +52,8 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
     }
   }, [noteText, isExpanded])
 
-  const handleFavorite = useCallback(async (e: React.MouseEvent) => {
-    e.stopPropagation()
+  const handleFavorite = useCallback(async () => {
     setActionError(null)
-    if (readOnly) return
     try {
       const change = { isFavorite: !entry.isFavorite }
       await updateEntry(entry.id, change)
@@ -64,12 +61,10 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
     } catch (error) {
       setActionError("Could not update the favorite. Please try again.")
     }
-  }, [entry.id, entry.isFavorite, onUpdate, readOnly])
+  }, [entry.id, entry.isFavorite, onUpdate])
 
-  const handleDelete = useCallback(async (e: React.MouseEvent) => {
-    e.stopPropagation()
+  const handleDelete = useCallback(async () => {
     setActionError(null)
-    if (readOnly) return
     if (confirm("Are you sure you want to delete this insight?")) {
       try {
         await deleteEntry(entry.id)
@@ -78,7 +73,7 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
         setActionError("Could not delete this source. Please try again.")
       }
     }
-  }, [entry.id, onUpdate, readOnly])
+  }, [entry.id, onUpdate])
 
   const handleSaveNote = useCallback(async () => {
     if (!readOnly && isNoteDirty) {
@@ -97,8 +92,7 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
     setNoteText(e.target.value)
   }, [])
 
-  const handleBadgeClick = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation()
+  const handleBadgeClick = useCallback(() => {
     setActionError(null)
     setIsExpanded(true)
     // Small delay to allow render before focusing

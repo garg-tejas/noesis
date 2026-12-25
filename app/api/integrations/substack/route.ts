@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { encryptSubstackSession } from "@/lib/substack-session"
 import { substackIntegrationSchema } from "@/lib/validations"
+import { substackHeaders } from "@/services/substack-sync-service"
 import { errorResponse } from "@/lib/api/errors"
 import { createRouteLogger } from "@/lib/api/server-log"
 
@@ -37,11 +38,7 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) return errorResponse(400, "VALIDATION_FAILED", "Invalid integration settings", parsed.error.flatten())
 
     const response = await fetch(PROFILE_URL, {
-      headers: {
-        Accept: "application/json",
-        Cookie: parsed.data.sessionCookie,
-        "User-Agent": "Mozilla/5.0 (compatible; Noesis personal sync/1.0)",
-      },
+      headers: substackHeaders(parsed.data.sessionCookie),
       signal: AbortSignal.timeout(15_000),
     })
     if (response.status === 401 || response.status === 403) {

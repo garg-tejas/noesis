@@ -22,7 +22,7 @@ _Entry 1: [Tips on writing your first research](https://letters.lossfunk.com/p/t
 - **No quote, no finding.** Every conflict must cite both sources word for word. In the offline check, all 20 genuine quote pairs pass and all 360 tampered ones are rejected.
 - **Tenant isolation is tested in Postgres, not assumed.** The test suite applies the real migrations to an in-process Postgres and attacks them as another user, as an anonymous caller and as the row's owner.
 - **Hybrid search in one SQL function.** Full-text and vector rankings are merged with reciprocal rank fusion, under row level security, and search falls back to keywords when the embedding API is down.
-- **100 tests, no credentials.** Route handlers run end to end against real SQL. Only the Supabase HTTP layer and the Gemini SDK are replaced.
+- **99 tests, no credentials.** Route handlers run end to end against real SQL. Only the Supabase HTTP layer and the Gemini SDK are replaced.
 
 ## Features
 
@@ -123,7 +123,7 @@ The contradiction modal uses an abortable request lifecycle (`lib/request-lifecy
 pnpm lint && pnpm exec tsc --noEmit && pnpm test
 ```
 
-100 tests run offline with Node's built-in runner and need no credentials, network or model calls. They cover candidate planning, evidence validation, review output filtering, the request lifecycle and the rate limiter, plus the route handlers, Substack sync, SSRF guard, session encryption and every SQL migration on an in-process Postgres ([PGlite](https://pglite.dev)). CI runs lint, type-check, the tests, the offline evaluation, a production build and `pnpm audit --prod`.
+99 tests run offline with Node's built-in runner and need no credentials, network or model calls. They cover candidate planning, evidence validation, review output filtering, the request lifecycle and the rate limiter, plus the route handlers, Substack sync, SSRF guard, session encryption and every SQL migration on an in-process Postgres ([PGlite](https://pglite.dev)). CI runs lint, type-check, the tests, the offline evaluation, a production build and `pnpm audit --prod`.
 
 ## Setup
 

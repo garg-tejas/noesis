@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { AIServiceError, distillContent } from "@/services/geminiService"
 import { distillRequestSchema } from "@/lib/validations"
 import { createClient } from "@/lib/supabase/server"
-import { errorResponse } from "@/lib/api/errors"
+import { aiErrorResponse, errorResponse } from "@/lib/api/errors"
 import { enforceRateLimit } from "@/lib/api/enforce-rate-limit"
 import { positiveIntEnv } from "@/lib/env"
 import { createRouteLogger } from "@/lib/api/server-log"
@@ -15,15 +15,8 @@ export async function POST(request: NextRequest) {
   log.info("request.received")
 
   const supabase = await createClient()
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser()
-
-  if (authError || !user) {
-    log.warn("auth.failed", { durationMs: log.elapsedMs() })
-    return errorResponse(401, "UNAUTHORIZED", "Authentication required")
-  }
+  const { data: { user }, error: authError } = await supabase.auth.getUser()
+  if (authError || !user) return errorResponse(401, "UNAUTHORIZED", "Authentication required")
 
   const limited = await enforceRateLimit({
     namespace: "api:distill",
@@ -47,18 +40,7 @@ export async function POST(request: NextRequest) {
       return errorResponse(500, "CONFIG_ERROR", "GEMINI_API_KEY is not configured")
     }
 
-    let body: unknown
-    try {
-      body = await request.json()
-    } catch {
-      log.warn("request.bad_json", {
-        userId: user.id,
-        durationMs: log.elapsedMs(),
-      })
-      return errorResponse(400, "BAD_REQUEST", "Malformed JSON body")
-    }
-
-    const parseResult = distillRequestSchema.safeParse(body)
+    const parseResult = distillRequestSchema.safeParse(await request.json().catch(() => null))
     if (!parseResult.success) {
       log.warn("request.validation_failed", {
         userId: user.id,
@@ -87,12 +69,7 @@ export async function POST(request: NextRequest) {
       userId: user.id,
       durationMs: log.elapsedMs(),
     })
-    if (error instanceof AIServiceError) {
-      if (error.code === "UPSTREAM_TIMEOUT") {
-        return errorResponse(504, "UPSTREAM_TIMEOUT", "AI processing timed out. Please try again.")
-      }
-      return errorResponse(503, "UPSTREAM_ERROR", "AI service is temporarily unavailable. Please try again.")
-    }
+    if (error instanceof AIServiceError) return aiErrorResponse(error)
     return errorResponse(
       500,
       "INTERNAL_ERROR",

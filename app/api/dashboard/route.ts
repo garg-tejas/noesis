@@ -11,15 +11,8 @@ export async function GET(request: NextRequest) {
   log.info("request.received")
 
   const supabaseClient = await createClient()
-  const {
-    data: { user },
-    error: authError,
-  } = await supabaseClient.auth.getUser()
-
-  if (authError || !user) {
-    log.warn("auth.failed", { durationMs: log.elapsedMs() })
-    return errorResponse(401, "UNAUTHORIZED", "Authentication required")
-  }
+  const { data: { user }, error: authError } = await supabaseClient.auth.getUser()
+  if (authError || !user) return errorResponse(401, "UNAUTHORIZED", "Authentication required")
 
   const parseResult = parseEntriesQuery(request.nextUrl.searchParams)
 

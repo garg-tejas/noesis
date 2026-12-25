@@ -56,11 +56,7 @@ export async function computeDashboardStats(
   let lowQualityCount = 0
 
   for (const row of rows) {
-    if (row.source_type in sourceBreakdown) {
-      sourceBreakdown[row.source_type] += 1
-    } else {
-      sourceBreakdown.other += 1
-    }
+    sourceBreakdown[row.source_type] += 1
 
     if (row.is_favorite) {
       favoriteEntries += 1

@@ -21,13 +21,7 @@ export async function POST(request: NextRequest) {
   })
   if (limited) return limited
 
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return errorResponse(400, "BAD_REQUEST", "Malformed JSON body")
-  }
-  const parsed = scrapeSubstackSchema.safeParse(body)
+  const parsed = scrapeSubstackSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return errorResponse(400, "VALIDATION_FAILED", "url is required", parsed.error.flatten())
 
   try {

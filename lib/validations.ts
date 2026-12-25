@@ -1,7 +1,6 @@
 import { z } from "zod"
 import { MAX_COMPARISON_ENTRIES } from "./contradiction-candidates"
 
-// Source type enum
 export const sourceTypeSchema = z.enum(["twitter", "blog", "youtube", "substack", "other"])
 export const sourceFilterSchema = z.union([sourceTypeSchema, z.literal("all")])
 
@@ -17,7 +16,6 @@ export function isYouTubeUrl(value: string): boolean {
   }
 }
 
-// Distill API request schema
 export const distillRequestSchema = z
   .object({
     rawText: z.string().max(200000, "Text too long (max 200,000 characters)").optional(),
@@ -26,11 +24,9 @@ export const distillRequestSchema = z
   })
   .refine(
     (data) => {
-      // For YouTube, either youtubeUrl or rawText must be provided
       if (data.sourceType === "youtube") {
         return !!(data.youtubeUrl || data.rawText)
       }
-      // For other sources, rawText is required
       return !!data.rawText
     },
     {
@@ -62,7 +58,6 @@ export const contradictionResponseSchema = z.object({
   })),
 })
 
-// Create-entry API request schema
 export const createEntrySchema = z.object({
   sourceType: sourceTypeSchema,
   originalUrl: z.string().trim().max(2000)
@@ -92,7 +87,6 @@ export const uuidParamSchema = z.string().uuid()
 /** Out-of-range or malformed limits fall back instead of failing a read-only list. */
 export const recentLimitSchema = z.coerce.number().int().catch(6).transform((value) => Math.min(Math.max(value, 1), 20))
 
-// Contradictions API request schema
 export const contradictionsRequestSchema = z.object({
   entryIds: z
     .array(z.string().uuid("Invalid entry ID"))
@@ -130,9 +124,3 @@ export const substackIntegrationSchema = z.object({
   syncLikes: z.boolean().default(true),
   syncSaves: z.boolean().default(true),
 })
-
-// Type exports
-export type DistillRequest = z.infer<typeof distillRequestSchema>
-export type ContradictionsRequest = z.infer<typeof contradictionsRequestSchema>
-export type EntriesSearchQuery = z.infer<typeof entriesSearchQuerySchema>
-export type SubstackIntegrationInput = z.infer<typeof substackIntegrationSchema>

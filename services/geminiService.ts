@@ -152,7 +152,6 @@ const parseStructuredResponse = <T>(text: string | undefined, schema: ZodType<T>
   return result.data;
 };
 
-// Define the response schema for structured output
 const distillationSchema: Schema = {
   type: Type.OBJECT,
   properties: {
@@ -192,10 +191,6 @@ export const distillContent = async (
   youtubeUrl?: string,
   options: RetryOptions = {}
 ): Promise<DistilledContent> => {
-  if (!apiKey) {
-    throw new Error("API Key is missing.");
-  }
-
   const ai = new GoogleGenAI({ apiKey });
 
   const systemPrompt = `
@@ -216,47 +211,25 @@ export const distillContent = async (
     Return the result strictly as JSON.
   `;
 
-  // Build contents array - for YouTube, use fileData with fileUri, otherwise use text
-  const contents: Array<{ role?: string; parts: Array<{ text?: string; fileData?: { fileUri: string } }> }> = [];
+  // The request schema and the sync service guarantee one of the two.
+  const contents = sourceType === "youtube" && youtubeUrl
+    ? [{ parts: [{ fileData: { fileUri: youtubeUrl } }] }]
+    : [{ role: "user", parts: [{ text: rawText }] }];
 
-  if (sourceType === "youtube" && youtubeUrl) {
-    // Use direct YouTube link via fileData
-    contents.push({
-      parts: [
-        {
-          fileData: {
-            fileUri: youtubeUrl,
-          },
-        },
-      ],
+  return await runGeminiWithRetry("distillContent", async (abortSignal) => {
+    const response = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents,
+      config: {
+        systemInstruction: systemPrompt,
+        responseMimeType: "application/json",
+        responseSchema: distillationSchema,
+        temperature: 0.2, // Low temperature for consistent, analytical output
+        abortSignal,
+      },
     });
-  } else if (rawText) {
-    contents.push({
-      role: "user",
-      parts: [{ text: rawText }],
-    });
-  } else {
-    throw new Error("Either rawText or youtubeUrl must be provided");
-  }
-
-  try {
-    return await runGeminiWithRetry("distillContent", async (abortSignal) => {
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: contents,
-        config: {
-          systemInstruction: systemPrompt,
-          responseMimeType: "application/json",
-          responseSchema: distillationSchema,
-          temperature: 0.2, // Low temperature for consistent, analytical output
-          abortSignal,
-        },
-      });
-      return parseStructuredResponse(response.text, distilledContentSchema, "distillContent");
-    }, options);
-  } catch (error) {
-    throw normalizeAIError(error, "distillContent");
-  }
+    return parseStructuredResponse(response.text, distilledContentSchema, "distillContent");
+  }, options);
 };
 
 const contradictionSchema: Schema = {
@@ -306,7 +279,6 @@ export const findContradictions = async (
   entries: KnowledgeEntry[],
   apiKey: string
 ): Promise<ContradictionAnalysis> => {
-  if (!apiKey) throw new Error("API Key is missing.");
   const allCandidates = planContradictionCandidates(entries);
   const sourceEntries = entries.filter(hasSourceEvidence);
   const plan = planContradictionCandidates(sourceEntries);

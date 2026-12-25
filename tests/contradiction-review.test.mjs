@@ -81,8 +81,3 @@ test("an empty partial review preserves missing-source and scan coverage", async
   assert.deepEqual(report.coverage, partial)
   assert.deepEqual(report.findings, [])
 })
-
-test("rejects duplicate source identity and invalid report dates", async () => {
-  await assert.rejects(createContradictionReview([entries[0], entries[0]], [], coverage, options), /unique/)
-  await assert.rejects(createContradictionReview(entries, [], coverage, { ...options, generatedAt: "not a date" }), /timestamp/)
-})

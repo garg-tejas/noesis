@@ -123,14 +123,14 @@ test("contradictions: quotes are checked, stored once, and the reader's own note
   app.generate = () => conflict(a, b)
   const first = await scan()
   assert.equal(first.status, 200)
-  assert.deepEqual(first.json.persistence, { created: 1, skipped: 0, dropped: 0 })
+  assert.deepEqual(first.json.persistence, { created: 1, skipped: 0 })
   assert.equal(first.json.review.findings.length, 1)
   assert.equal(first.json.review.sources.length, 2)
 
   app.generate = () => conflict(b, a, { // same pair, other order, new wording
     description: "Reworded by the model.", source_1_quote: "Creatine timing matters a great deal", source_2_quote: "timing does not matter for strength",
   })
-  assert.deepEqual((await scan()).json.persistence, { created: 0, skipped: 1, dropped: 0 })
+  assert.deepEqual((await scan()).json.persistence, { created: 0, skipped: 1 })
   const { rows } = await db.query("select item1_id, evidence from contradictions")
   assert.equal(rows.length, 1)
   assert.equal(rows[0].evidence.quote1, rows[0].item1_id === a ? "timing does not matter for strength" : "Creatine timing matters a great deal")

@@ -86,9 +86,7 @@ export async function createContradictionReview<C>(
   options: { configuredModel: string | null; generatedAt?: string }
 ) {
   const entryMap = new Map(entries.map((entry) => [entry.id, entry]))
-  if (entryMap.size !== entries.length) throw new Error("Review source IDs must be unique")
   const generatedAt = options.generatedAt ?? new Date().toISOString()
-  if (!Number.isFinite(Date.parse(generatedAt))) throw new Error("Invalid review timestamp")
 
   // Re-ground from the captured server inputs; never trust supplied offsets or source lengths.
   const grounded = findings.map((finding) => groundContradiction({

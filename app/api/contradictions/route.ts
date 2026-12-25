@@ -6,8 +6,7 @@ import {
 } from "@/services/storageService"
 import { createClient } from "@/lib/supabase/server"
 import { contradictionsRequestSchema } from "@/lib/validations"
-import type { KnowledgeEntry } from "@/types"
-import { errorResponse } from "@/lib/api/errors"
+import { aiErrorResponse, errorResponse } from "@/lib/api/errors"
 import { enforceRateLimit } from "@/lib/api/enforce-rate-limit"
 import { positiveIntEnv } from "@/lib/env"
 import { createRouteLogger } from "@/lib/api/server-log"
@@ -36,15 +35,8 @@ export async function POST(request: NextRequest) {
   log.info("request.received")
 
   const supabaseClient = await createClient()
-  const {
-    data: { user },
-    error: authError,
-  } = await supabaseClient.auth.getUser()
-
-  if (authError || !user) {
-    log.warn("auth.failed", { durationMs: log.elapsedMs() })
-    return errorResponse(401, "UNAUTHORIZED", "Authentication required")
-  }
+  const { data: { user }, error: authError } = await supabaseClient.auth.getUser()
+  if (authError || !user) return errorResponse(401, "UNAUTHORIZED", "Authentication required")
 
   const limited = await enforceRateLimit({
     namespace: "api:contradictions",
@@ -68,17 +60,7 @@ export async function POST(request: NextRequest) {
       return errorResponse(500, "CONFIG_ERROR", "GEMINI_API_KEY is not configured")
     }
 
-    let body: unknown
-    try {
-      body = await request.json()
-    } catch {
-      log.warn("request.bad_json", {
-        userId: user.id,
-        durationMs: log.elapsedMs(),
-      })
-      return errorResponse(400, "BAD_REQUEST", "Malformed JSON body")
-    }
-
+    const body: unknown = await request.json().catch(() => null)
     const parseResult = contradictionsRequestSchema.safeParse(body)
     if (!parseResult.success) {
       const flattenedErrors = parseResult.error.flatten()
@@ -100,17 +82,12 @@ export async function POST(request: NextRequest) {
     }
 
     const { entryIds } = parseResult.data
-    const uniqueEntryIds = Array.from(new Set(entryIds))
-    const entries = await getEntriesByIdsForUser(
-      uniqueEntryIds,
-      user.id,
-      supabaseClient
-    )
+    const entries = await getEntriesByIdsForUser(entryIds, user.id, supabaseClient)
 
-    if (entries.length !== uniqueEntryIds.length) {
+    if (entries.length !== entryIds.length) {
       log.warn("ownership.failed", {
         userId: user.id,
-        requestedEntries: uniqueEntryIds.length,
+        requestedEntries: entryIds.length,
         accessibleEntries: entries.length,
         durationMs: log.elapsedMs(),
       })
@@ -121,32 +98,20 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const entriesMap = new Map<string, KnowledgeEntry>()
-    entries.forEach((entry) => {
-      entriesMap.set(entry.id, entry)
-    })
-
+    const entriesMap = new Map(entries.map((entry) => [entry.id, entry]))
     const { contradictions, coverage, scheduledEntryIds } = await findContradictions(
       entries,
       apiKey
     )
 
-    const validContradictions = contradictions.filter(
-      (contradiction) =>
-        contradiction.item1_id !== contradiction.item2_id &&
-        entriesMap.has(contradiction.item1_id) &&
-        entriesMap.has(contradiction.item2_id)
-    )
-    const droppedContradictions = contradictions.length - validContradictions.length
-
     // Only the entries that reached the model, which keeps the packet bounded for large libraries.
     const configuredModel = process.env.NEXT_PUBLIC_GEMINI_MODEL || "gemini-3-flash-preview"
     const review = await createContradictionReview(
-      scheduledEntryIds.map((id) => entriesMap.get(id)!), validContradictions, coverage, { configuredModel }
+      scheduledEntryIds.map((id) => entriesMap.get(id)!), contradictions, coverage, { configuredModel }
     )
 
     const persistence = await saveContradictionsForUser(
-      validContradictions,
+      contradictions,
       user.id,
       supabaseClient,
       configuredModel
@@ -154,12 +119,10 @@ export async function POST(request: NextRequest) {
 
     log.info("request.succeeded", {
       userId: user.id,
-      requestedEntries: uniqueEntryIds.length,
-      modelContradictions: contradictions.length,
-      returnedContradictions: validContradictions.length,
+      requestedEntries: entryIds.length,
+      returnedContradictions: contradictions.length,
       persistedCreated: persistence.created,
       persistedSkipped: persistence.skipped,
-      droppedContradictions,
       analyzedPairs: coverage.analyzedPairs,
       skippedPairs: coverage.skippedPairs,
       failedPairs: coverage.failedPairs,
@@ -167,26 +130,17 @@ export async function POST(request: NextRequest) {
     })
 
     return NextResponse.json({
-      contradictions: validContradictions,
+      contradictions,
       coverage,
       review,
-      persistence: {
-        created: persistence.created,
-        skipped: persistence.skipped,
-        dropped: droppedContradictions,
-      },
+      persistence,
     })
   } catch (error) {
     log.error("request.failed", error, {
       userId: user.id,
       durationMs: log.elapsedMs(),
     })
-    if (error instanceof AIServiceError) {
-      if (error.code === "UPSTREAM_TIMEOUT") {
-        return errorResponse(504, "UPSTREAM_TIMEOUT", "AI processing timed out. Please try again.")
-      }
-      return errorResponse(503, "UPSTREAM_ERROR", "AI service is temporarily unavailable. Please try again.")
-    }
+    if (error instanceof AIServiceError) return aiErrorResponse(error)
     return errorResponse(
       500,
       "INTERNAL_ERROR",

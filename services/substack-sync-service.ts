@@ -1,23 +1,17 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { AIServiceError, distillContent } from "@/services/geminiService"
 import { indexMissingEntries } from "@/services/embeddingService"
+import { positiveIntEnv } from "@/lib/env"
 import { decryptSubstackSession } from "@/lib/substack-session"
 import { fetchSubstackPost, SubstackError } from "@/lib/substack-post"
 
 const SUBSTACK_API = "https://substack.com/api/v1"
 const MAX_EVENTS_PER_SYNC = 100
 const MAX_SAVED_EVENTS_PER_SYNC = 20
-const configuredBatchSize = Number.parseInt(process.env.SUBSTACK_SYNC_BATCH_SIZE || "5", 10)
-const MAX_ENTRIES_PROCESSED_PER_SYNC = Number.isFinite(configuredBatchSize)
-  ? Math.min(Math.max(configuredBatchSize, 1), 25)
-  : 5
-const GEMINI_REQUESTS_PER_MINUTE = 5
-const GEMINI_REQUESTS_PER_DAY = 20
+const MAX_ENTRIES_PROCESSED_PER_SYNC = Math.min(positiveIntEnv("SUBSTACK_SYNC_BATCH_SIZE", 5), 25)
 const MAX_DISTILL_CHARACTERS = 200_000
 /** How long a sync may hold an event. If the function dies, the event becomes available again by itself. */
 const EVENT_LEASE_MS = 5 * 60_000
-
-const quotaExhausted = () => new SubstackError("quota_exhausted", "Gemini quota reached. Try again later.")
 
 /** The stored error and the API response are shown to the user, so only messages written for them get through. */
 export function publicSyncMessage(error: unknown): string {
@@ -43,7 +37,7 @@ type Candidate = {
   postUrl: string
 }
 
-function substackHeaders(cookie: string): HeadersInit {
+export function substackHeaders(cookie: string): HeadersInit {
   return {
     Accept: "application/json",
     Cookie: cookie,
@@ -129,28 +123,9 @@ async function queueCandidates(admin: SupabaseClient, integration: IntegrationRo
   if (error) throw error
 }
 
-async function getRemainingGeminiQuota(admin: SupabaseClient): Promise<number> {
-  const now = new Date()
-  const oneMinuteAgo = new Date(now.getTime() - 60_000).toISOString()
-  const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString()
-  const [minuteResult, dayResult] = await Promise.all([
-    admin.from("substack_gemini_requests").select("id", { count: "exact", head: true }).gte("attempted_at", oneMinuteAgo),
-    admin.from("substack_gemini_requests").select("id", { count: "exact", head: true }).gte("attempted_at", startOfUtcDay),
-  ])
-  if (minuteResult.error) throw minuteResult.error
-  if (dayResult.error) throw dayResult.error
-  return Math.max(0, Math.min(
-    GEMINI_REQUESTS_PER_MINUTE - (minuteResult.count ?? 0),
-    GEMINI_REQUESTS_PER_DAY - (dayResult.count ?? 0)
-  ))
-}
-
 async function processQueuedEntries(admin: SupabaseClient, integration: IntegrationRow, onlyEventId?: string): Promise<number> {
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) throw new Error("GEMINI_API_KEY is not configured")
-
-  const remainingQuota = await getRemainingGeminiQuota(admin)
-  if (remainingQuota === 0) return 0
 
   let query = admin
     .from("substack_sync_events")
@@ -160,7 +135,7 @@ async function processQueuedEntries(admin: SupabaseClient, integration: Integrat
     .lte("available_at", new Date().toISOString())
     .order("available_at", { ascending: true })
   if (onlyEventId) query = query.eq("id", onlyEventId)
-  const { data: events, error } = await query.limit(onlyEventId ? 1 : Math.min(MAX_ENTRIES_PROCESSED_PER_SYNC, remainingQuota))
+  const { data: events, error } = await query.limit(onlyEventId ? 1 : MAX_ENTRIES_PROCESSED_PER_SYNC)
   if (error) throw error
 
   let processed = 0
@@ -263,12 +238,11 @@ export async function retrySubstackEvent(admin: SupabaseClient, userId: string, 
     .maybeSingle()
   if (integrationError) throw integrationError
   if (!integration) throw new SubstackError("not_found", "Substack integration not found")
-  if (await getRemainingGeminiQuota(admin) === 0) throw quotaExhausted()
 
   // Only one of several simultaneous retries can move the event out of "failed".
   const { data: reset, error: resetError } = await admin
     .from("substack_sync_events")
-    .update({ status: "queued", error: null, processed_at: null, available_at: new Date().toISOString() })
+    .update({ status: "queued", available_at: new Date().toISOString() })
     .eq("id", event.id)
     .eq("status", "failed")
     .select("id")
@@ -283,13 +257,14 @@ export async function retrySubstackEvent(admin: SupabaseClient, userId: string, 
     .single()
   if (resultError) throw resultError
 
+  // Still queued: the quota refused it. It keeps the error that made it fail in the first place.
   if (result.status === "queued") {
     const { error: restoreError } = await admin
       .from("substack_sync_events")
-      .update({ status: "failed", error: quotaExhausted().message, processed_at: new Date().toISOString() })
+      .update({ status: "failed" })
       .eq("id", event.id)
     if (restoreError) throw restoreError
-    throw quotaExhausted()
+    throw new SubstackError("quota_exhausted", "Gemini quota reached. Try again later.")
   }
 
   return processed

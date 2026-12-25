@@ -1,25 +1,16 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 @custom-variant dark (&:is(.dark *));
 :root {
   --background: #f5f3ed; --foreground: #101720;
   --card: #fffef9; --card-foreground: #101720;
-  --popover: #fffef9; --popover-foreground: #101720;
   --primary: #9b4c30; --primary-foreground: #fffef9;
   --secondary: #1a2330; --secondary-foreground: #f5f3ed;
   --muted: #eae8e0; --muted-foreground: #5b646b;
   --accent: #9b4c30; --accent-foreground: #fffef9;
   --destructive: #a23030; --destructive-foreground: #fff;
   --border: #d5d7d2; --input: #d5d7d2; --ring: #587da5; --radius: .3rem;
-  --chart-1: #9b4c30; --chart-2: #587da5; --chart-3: #1a2330; --chart-4: #70836d; --chart-5: #807565;
-  --sidebar: #101720; --sidebar-foreground: #f5f3ed; --sidebar-primary: #a4c3ff;
-  --sidebar-primary-foreground: #101720; --sidebar-accent: #1a2330; --sidebar-accent-foreground: #f5f3ed;
-  --sidebar-border: #34404d; --sidebar-ring: #a4c3ff;
-  --brand-amber-50: #f6eee7; --brand-amber-100: #f0dfd2; --brand-amber-200: #dfbaa5;
-  --brand-amber-500: #ad6043; --brand-amber-600: #9b4c30; --brand-amber-700: #7b3c27; --brand-amber-900: #522b1f;
-  --brand-purple-50: #edf2f7; --brand-purple-100: #e0e9f2; --brand-purple-200: #c4d6e7;
-  --brand-purple-500: #7e9dbe; --brand-purple-600: #587da5; --brand-purple-700: #375777; --brand-purple-900: #1a2330;
-  --brand-coral-500: #ad6043; --brand-coral-600: #9b4c30;
+  --sidebar: #101720;
+  --brand-amber-500: #ad6043; --brand-amber-600: #9b4c30; --brand-amber-700: #7b3c27;
 }
 @theme inline {
   --font-display: "Fraunces", ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
@@ -29,8 +20,6 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
@@ -44,52 +33,16 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
 
-  /* Brand colors mapped to Tailwind theme */
-  --color-brand-amber-50: var(--brand-amber-50);
-  --color-brand-amber-100: var(--brand-amber-100);
-  --color-brand-amber-200: var(--brand-amber-200);
-  --color-brand-amber-500: var(--brand-amber-500);
-  --color-brand-amber-600: var(--brand-amber-600);
-  --color-brand-amber-700: var(--brand-amber-700);
-  --color-brand-amber-900: var(--brand-amber-900);
-  --color-brand-purple-50: var(--brand-purple-50);
-  --color-brand-purple-100: var(--brand-purple-100);
-  --color-brand-purple-200: var(--brand-purple-200);
-  --color-brand-purple-500: var(--brand-purple-500);
-  --color-brand-purple-600: var(--brand-purple-600);
-  --color-brand-purple-700: var(--brand-purple-700);
-  --color-brand-purple-900: var(--brand-purple-900);
-  --color-brand-coral-500: var(--brand-coral-500);
-  --color-brand-coral-600: var(--brand-coral-600);
-
-  /* Generic brand colors for backward compatibility */
-  --color-brand-50: var(--brand-amber-50);
-  --color-brand-100: var(--brand-amber-100);
-  --color-brand-200: var(--brand-amber-200);
   --color-brand-500: var(--brand-amber-500);
   --color-brand-600: var(--brand-amber-600);
   --color-brand-700: var(--brand-amber-700);
-  --color-brand-900: var(--brand-amber-900);
 }
-
 
 @layer base {
   * { @apply border-border; }
@@ -129,7 +82,6 @@
 .desk-modal h2 { font-size:1.7rem; }
 .desk-modal blockquote { font-family: var(--font-display),Georgia,serif; font-size:1.1rem; line-height:1.65; border-left:2px solid #9b4c30; padding-left:14px; }
 .desk-modal a { color:#375777; }
-.desk-modal header { background:#101720; color:#f5f3ed; }
 @media(max-width:850px) {
   .noesis-shell { grid-template-columns:1fr; }
   .desk-sidebar { padding:20px; gap:18px; }

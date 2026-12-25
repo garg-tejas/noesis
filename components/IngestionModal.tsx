@@ -33,16 +33,6 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
   const [fetchStatus, setFetchStatus] = useState<"idle" | "success" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
 
-  const handleClose = useCallback(() => {
-    setUrl("");
-    setRawText("");
-    setAuthor("");
-    setSourceType("twitter");
-    setError(null);
-    setFetchStatus("idle");
-    onClose();
-  }, [onClose]);
-
   const handleSourceTypeChange = useCallback((type: SourceType) => {
     setSourceType(type);
     setFetchStatus("idle");
@@ -52,11 +42,12 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
     setError(null);
   }, []);
 
+  const handleClose = useCallback(() => {
+    handleSourceTypeChange("twitter");
+    onClose();
+  }, [handleSourceTypeChange, onClose]);
+
   const handleFetchSubstack = useCallback(async () => {
-    if (!url.trim()) {
-      setError("Please enter a Substack URL first.");
-      return;
-    }
     setIsFetching(true);
     setError(null);
     setFetchStatus("idle");
@@ -70,12 +61,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
       const payload: unknown = await res.json().catch(() => null);
 
       if (!res.ok) {
-        const apiError = toApiClientError(
-          res,
-          payload,
-          "Failed to fetch Substack post",
-        );
-        throw apiError;
+        throw toApiClientError(res, payload, "Failed to fetch Substack post");
       }
 
       const data = payload as { rawText: string; author: string; canonicalUrl: string };
@@ -108,20 +94,6 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
       setIsProcessing(true);
 
       try {
-        if (sourceType === "youtube") {
-          if (!url.trim()) {
-            throw new Error("Please provide a YouTube URL");
-          }
-        } else if (sourceType === "substack") {
-          if (!rawText.trim()) {
-            throw new Error("Please fetch the Substack post first.");
-          }
-        } else {
-          if (!rawText.trim()) {
-            throw new Error("Please provide the content text.");
-          }
-        }
-
         const response = await fetch("/api/distill", {
           method: "POST",
           headers: {
@@ -136,13 +108,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
         const payload: unknown = await response.json().catch(() => null);
 
         if (!response.ok) {
-          const apiError = toApiClientError(
-            response,
-            payload,
-            "Failed to distill content",
-          );
-          console.error("Distillation failed:", apiError);
-          throw apiError;
+          throw toApiClientError(response, payload, "Failed to distill content");
         }
 
         const distilledData = payload as KnowledgeEntry["distilled"];
@@ -179,7 +145,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
   const isSubmitDisabled =
     isProcessing ||
     isFetching ||
-    (isYouTube ? !url.trim() : isSubstack ? !rawText.trim() : !rawText.trim());
+    !(isYouTube ? url : rawText).trim();
 
   if (!isOpen) return null;
 
@@ -235,7 +201,6 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
               </div>
             </div>
 
-            {/* Substack: URL + Fetch button */}
             {isSubstack && (
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -281,7 +246,6 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
               </div>
             )}
 
-            {/* YouTube / non-Substack URL + Author row */}
             {!isSubstack && (
               <div className="grid grid-cols-2 gap-4">
                 <div className={isYouTube ? "col-span-2" : ""}>
@@ -325,32 +289,16 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
               </div>
             )}
 
-            {isYouTube && (
+            {(isYouTube || isSubstack) && (
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Channel Name (Optional)
+                  {isYouTube ? "Channel Name (Optional)" : "Author (Optional)"}
                 </label>
                 <input
                   type="text"
                   value={author}
                   onChange={(e) => setAuthor(e.target.value)}
-                  placeholder="Channel name"
-                  className="w-full px-3 py-2 border border-border rounded-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
-                />
-              </div>
-            )}
-
-            {/* Author field for Substack (auto-filled but editable) */}
-            {isSubstack && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Author (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={author}
-                  onChange={(e) => setAuthor(e.target.value)}
-                  placeholder="Auto-filled from post"
+                  placeholder={isYouTube ? "Channel name" : "Auto-filled from post"}
                   className="w-full px-3 py-2 border border-border rounded-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
                 />
               </div>

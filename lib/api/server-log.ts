@@ -18,16 +18,9 @@ const toErrorMessage = (value: unknown): string => {
   return String(value)
 }
 
-const makeRequestId = (): string => {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID()
-  }
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-}
-
 export const createRouteLogger = (route: string) => {
   const startedAt = Date.now()
-  const requestId = makeRequestId()
+  const requestId = crypto.randomUUID()
   const base = { route, requestId }
 
   const write = (level: LogLevel, event: string, data?: Record<string, unknown>) => {
@@ -38,19 +31,10 @@ export const createRouteLogger = (route: string) => {
       timestamp: new Date().toISOString(),
       ...(data || {}),
     }
-    if (level === "info") {
-      console.info("[api]", payload)
-      return
-    }
-    if (level === "warn") {
-      console.warn("[api]", payload)
-      return
-    }
-    console.error("[api]", payload)
+    console[level]("[api]", payload)
   }
 
   return {
-    requestId,
     elapsedMs: () => Date.now() - startedAt,
     info: (event: string, data?: Record<string, unknown>) => write("info", event, data),
     warn: (event: string, data?: Record<string, unknown>) => write("warn", event, data),

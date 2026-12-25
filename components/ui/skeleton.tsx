@@ -6,7 +6,6 @@ interface SkeletonProps {
   className?: string
 }
 
-// Base skeleton component with neo-brutalist styling
 export const Skeleton: React.FC<SkeletonProps> = ({ className = "" }) => {
   return (
     <div
@@ -16,7 +15,6 @@ export const Skeleton: React.FC<SkeletonProps> = ({ className = "" }) => {
   )
 }
 
-// Knowledge card skeleton loader
 export const KnowledgeCardSkeleton: React.FC = () => {
   return (
     <div className="bg-card border-4 border-foreground/20 shadow-[6px_6px_0px_0px_rgba(0,0,0,0.1)] overflow-hidden">
@@ -55,7 +53,6 @@ export const KnowledgeCardSkeleton: React.FC = () => {
   )
 }
 
-// Grid of knowledge card skeletons
 interface KnowledgeGridSkeletonProps {
   count?: number
 }
@@ -70,7 +67,6 @@ export const KnowledgeGridSkeleton: React.FC<KnowledgeGridSkeletonProps> = ({ co
   )
 }
 
-// Sidebar filter skeleton
 export const SidebarSkeleton: React.FC = () => {
   return (
     <div className="w-80 bg-sidebar border-r-4 border-foreground p-6 space-y-6">
@@ -106,7 +102,6 @@ export const SidebarSkeleton: React.FC = () => {
   )
 }
 
-// Dashboard loading skeleton
 export const DashboardSkeleton: React.FC = () => {
   return (
     <div className="flex min-h-screen bg-background">
@@ -120,30 +115,5 @@ export const DashboardSkeleton: React.FC = () => {
         <KnowledgeGridSkeleton count={6} />
       </div>
     </div>
-  )
-}
-
-// Button loading state
-interface ButtonSkeletonProps {
-  className?: string
-}
-
-export const ButtonSkeleton: React.FC<ButtonSkeletonProps> = ({ className = "" }) => {
-  return (
-    <div
-      className={`inline-flex items-center justify-center gap-2 px-6 py-3 bg-muted/50 border-2 border-foreground/20 ${className}`}
-    >
-      <div className="w-4 h-4 border-2 border-foreground/30 border-t-foreground animate-spin rounded-full" />
-      <span className="text-muted-foreground font-mono text-sm font-bold">LOADING...</span>
-    </div>
-  )
-}
-
-// Inline text skeleton with shimmer effect
-export const TextSkeleton: React.FC<SkeletonProps> = ({ className = "" }) => {
-  return (
-    <span className={`inline-block relative overflow-hidden bg-muted/50 ${className}`}>
-      <span className="absolute inset-0 -translate-x-full animate-[shimmer_2s_infinite] bg-gradient-to-r from-transparent via-background/50 to-transparent" />
-    </span>
   )
 }

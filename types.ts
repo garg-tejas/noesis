@@ -47,15 +47,6 @@ export interface SourceEvidence {
   sourceLength: number;
 }
 
-export interface ContradictionRecord {
-  id: string;
-  userId: string;
-  item1Id: string;
-  item2Id: string;
-  description: string;
-  createdAt: string;
-}
-
 export interface SourceBreakdown {
   twitter: number;
   blog: number;
