@@ -265,11 +265,15 @@ export async function retrySubstackEvent(admin: SupabaseClient, userId: string, 
   if (!integration) throw new SubstackError("not_found", "Substack integration not found")
   if (await getRemainingGeminiQuota(admin) === 0) throw quotaExhausted()
 
-  const { error: resetError } = await admin
+  // Only one of several simultaneous retries can move the event out of "failed".
+  const { data: reset, error: resetError } = await admin
     .from("substack_sync_events")
     .update({ status: "queued", error: null, processed_at: null, available_at: new Date().toISOString() })
     .eq("id", event.id)
+    .eq("status", "failed")
+    .select("id")
   if (resetError) throw resetError
+  if (!reset?.length) throw new SubstackError("not_found", "This article is already being retried")
 
   const processed = await processQueuedEntries(admin, integration, event.id)
   const { data: result, error: resultError } = await admin

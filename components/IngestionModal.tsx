@@ -80,7 +80,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
 
       const data = payload as { rawText: string; author: string; canonicalUrl: string };
       setRawText(data.rawText);
-      if (data.author && !author) setAuthor(data.author);
+      setAuthor(data.author);
       if (data.canonicalUrl) setUrl(data.canonicalUrl);
       setFetchStatus("success");
     } catch (err) {
@@ -99,7 +99,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
     } finally {
       setIsFetching(false);
     }
-  }, [url, author, router]);
+  }, [url, router]);
 
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {

@@ -3,7 +3,6 @@ import type {
   Contradiction,
   ContradictionRecord,
   DashboardStats,
-  ContradictionInsight,
   SemanticSearchResult,
   SourceType,
   TensionLedger,
@@ -97,15 +96,16 @@ export const createEntryForUser = async (
 
 export const searchByMeaning = async (
   query: string,
-  options: { sourceFilter?: SourceType | "all"; minQualityScore?: number } = {},
-  requestOptions: EntriesRequestOptions = {}
+  options: { sourceFilter: SourceType | "all"; minQualityScore: number; selectedTags: string[] },
+  signal: AbortSignal
 ): Promise<SemanticSearchResult> => {
   const params = new URLSearchParams({
     q: query,
-    sourceFilter: options.sourceFilter ?? "all",
-    minQualityScore: String(options.minQualityScore ?? 0),
+    sourceFilter: options.sourceFilter,
+    minQualityScore: String(options.minQualityScore),
   })
-  const response = await fetch(`/api/search?${params}`, { signal: requestOptions.signal })
+  options.selectedTags.forEach((tag) => params.append("tag", tag))
+  const response = await fetch(`/api/search?${params}`, { signal })
   return readApiResponse(response, "Search failed")
 }
 
@@ -146,10 +146,6 @@ export interface PaginatedResult<T> {
 
 export interface EntrySearchResult extends PaginatedResult<KnowledgeEntry> {
   availableTags: string[]
-}
-
-export interface EntriesRequestOptions {
-  signal?: AbortSignal
 }
 
 const normalizeTag = (tag: string) => tag.trim().toLowerCase()
@@ -346,150 +342,46 @@ export const searchEntriesForUser = async (
   return paginateEntries(filteredEntries, page, limit, availableTags)
 }
 
-export const getEntries = async (
-  options: EntryQueryOptions = {},
-  requestOptions: EntriesRequestOptions = {}
-): Promise<EntrySearchResult> => {
-  const {
-    page = 1,
-    limit = 20,
-    searchQuery = "",
-    minQualityScore = 0,
-    selectedTags = [],
-    sourceFilter = "all",
-    showLowQuality = false,
-  } = options
-
-  const params = new URLSearchParams()
-  params.set("page", page.toString())
-  params.set("limit", limit.toString())
-  params.set("searchQuery", searchQuery)
-  params.set("minQualityScore", minQualityScore.toString())
-  params.set("sourceFilter", sourceFilter)
-  params.set("showLowQuality", showLowQuality ? "true" : "false")
-  selectedTags.forEach((tag) => {
-    const trimmed = tag.trim()
-    if (trimmed) params.append("tag", trimmed)
+const entryQueryString = (options: EntryQueryOptions): string => {
+  const params = new URLSearchParams({
+    page: String(options.page ?? 1),
+    limit: String(options.limit ?? 20),
+    searchQuery: options.searchQuery ?? "",
+    minQualityScore: String(options.minQualityScore ?? 0),
+    sourceFilter: options.sourceFilter ?? "all",
+    showLowQuality: String(options.showLowQuality ?? false),
   })
-
-  const response = await fetch(`/api/entries?${params.toString()}`, {
-    signal: requestOptions.signal,
-  })
-  const payload: unknown = await response.json().catch(() => null)
-
-  if (!response.ok) {
-    throw toApiClientError(response, payload, "Failed to fetch entries")
-  }
-
-  return payload as EntrySearchResult
+  options.selectedTags?.forEach((tag) => params.append("tag", tag))
+  return params.toString()
 }
 
-export const getDashboardStats = async (): Promise<DashboardStats> => {
-  const response = await fetch("/api/stats")
-  const payload: unknown = await response.json().catch(() => null)
-
-  if (!response.ok) {
-    throw toApiClientError(response, payload, "Failed to fetch dashboard stats")
-  }
-
-  return payload as DashboardStats
-}
-
-export const getRecentContradictions = async (
-  limit = 6
-): Promise<ContradictionInsight[]> => {
-  const params = new URLSearchParams()
-  params.set("limit", String(limit))
-
-  const response = await fetch(`/api/contradictions/recent?${params.toString()}`)
-  const payload: unknown = await response.json().catch(() => null)
-
-  if (!response.ok) {
-    throw toApiClientError(
-      response,
-      payload,
-      "Failed to fetch recent contradictions"
-    )
-  }
-
-  const data = payload as { contradictions?: ContradictionInsight[] }
-  return data.contradictions || []
-}
+export const getEntries = async (options: EntryQueryOptions, signal?: AbortSignal): Promise<EntrySearchResult> =>
+  readApiResponse(await fetch(`/api/entries?${entryQueryString(options)}`, { signal }), "Failed to fetch entries")
 
 export interface DashboardBootstrapResult {
   entries: EntrySearchResult
   stats: DashboardStats
 }
 
-export const getDashboardBootstrap = async (
-  options: EntryQueryOptions = {},
-  requestOptions: EntriesRequestOptions = {}
-): Promise<DashboardBootstrapResult> => {
-  const {
-    page = 1,
-    limit = 20,
-    searchQuery = "",
-    minQualityScore = 0,
-    selectedTags = [],
-    sourceFilter = "all",
-    showLowQuality = false,
-  } = options
+export const getDashboardBootstrap = async (options: EntryQueryOptions, signal?: AbortSignal): Promise<DashboardBootstrapResult> =>
+  readApiResponse(await fetch(`/api/dashboard?${entryQueryString(options)}`, { signal }), "Failed to load dashboard")
 
-  const params = new URLSearchParams()
-  params.set("page", page.toString())
-  params.set("limit", limit.toString())
-  params.set("searchQuery", searchQuery)
-  params.set("minQualityScore", minQualityScore.toString())
-  params.set("sourceFilter", sourceFilter)
-  params.set("showLowQuality", showLowQuality ? "true" : "false")
-  selectedTags.forEach((tag) => {
-    const trimmed = tag.trim()
-    if (trimmed) params.append("tag", trimmed)
-  })
-
-  const response = await fetch(`/api/dashboard?${params.toString()}`, {
-    signal: requestOptions.signal,
-  })
-  const payload: unknown = await response.json().catch(() => null)
-
-  if (!response.ok) {
-    throw toApiClientError(response, payload, "Failed to load dashboard")
-  }
-
-  return payload as DashboardBootstrapResult
+export interface RecentEntries {
+  entries: KnowledgeEntry[]
+  /** Size of the whole library, which may be larger than `entries`. */
+  total: number
 }
 
-/**
- * Helper function to get all entries without pagination
- * Useful for operations that need all entries (like contradiction detection)
- */
-export const getAllEntries = async (): Promise<KnowledgeEntry[]> => {
-  const allEntries: KnowledgeEntry[] = []
-  let page = 1
-  // Keep in sync with entriesSearchQuerySchema limit max.
-  const limit = 100
-
-  while (true) {
-    const result = await getEntries({
-      page,
-      limit,
-      searchQuery: "",
-      minQualityScore: 0,
-      selectedTags: [],
-      sourceFilter: "all",
-      showLowQuality: true,
-    })
-
-    allEntries.push(...result.data)
-    if (!result.pagination.hasMore) break
-
-    page += 1
-    if (page > 100) {
-      break
+/** The newest entries of any quality, up to `count`. */
+export const getRecentEntries = async (count: number): Promise<RecentEntries> => {
+  const entries: KnowledgeEntry[] = []
+  for (let page = 1; ; page++) {
+    const { data, pagination } = await getEntries({ page, limit: 100, showLowQuality: true })
+    entries.push(...data)
+    if (!pagination.hasMore || entries.length >= count) {
+      return { entries: entries.slice(0, count), total: pagination.total }
     }
   }
-
-  return allEntries
 }
 
 export const getEntriesByIdsForUser = async (
@@ -516,7 +408,7 @@ export const getEntriesByIdsForUser = async (
 
 /** Hybrid ranking runs in Postgres under the caller's row level security. */
 export const hybridSearchForUser = async (
-  options: { query: string; embedding: number[] | null; embeddingModel: string; sourceFilter: SourceType | "all"; minQualityScore: number; limit: number },
+  options: { query: string; embedding: number[] | null; embeddingModel: string; sourceFilter: SourceType | "all"; minQualityScore: number; selectedTags: string[]; limit: number },
   userId: string,
   supabaseClient: Awaited<ReturnType<typeof createServerClient>>
 ): Promise<SemanticSearchResult["results"]> => {
@@ -527,6 +419,7 @@ export const hybridSearchForUser = async (
     p_source: options.sourceFilter === "all" ? null : options.sourceFilter,
     p_min_quality: options.minQualityScore,
     p_limit: options.limit,
+    ...(options.selectedTags.length ? { p_tags: options.selectedTags.map(normalizeTag) } : {}),
   })
   if (error) throw error
   const hits = (data || []) as { id: string; lexical_rank: number | null; semantic_rank: number | null }[]
@@ -611,18 +504,6 @@ export const updateEntry = async (id: string, updates: Partial<KnowledgeEntry>):
   if (updates.userNotes !== undefined) dbUpdates.user_notes = updates.userNotes
 
   const { error } = await supabase.from("knowledge_entries").update(dbUpdates).eq("id", id)
-
-  if (error) throw error
-}
-
-export const toggleFavorite = async (id: string): Promise<void> => {
-  const supabase = createClient()
-
-  const { data: entry } = await supabase.from("knowledge_entries").select("is_favorite").eq("id", id).single()
-
-  if (!entry) throw new Error("Entry not found")
-
-  const { error } = await supabase.from("knowledge_entries").update({ is_favorite: !entry.is_favorite }).eq("id", id)
 
   if (error) throw error
 }

@@ -2,21 +2,12 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { fetchRecentContradictionsInsights } from "@/lib/server/dashboard-queries"
 import type { TensionLedger, TensionVerdict } from "@/types"
 
-const VERDICTS: TensionVerdict[] = ["open", "confirmed", "compatible", "dismissed"]
-
 export async function fetchTensionLedger(client: SupabaseClient, userId: string): Promise<TensionLedger> {
-  const [tensions, ...counts] = await Promise.all([
-    fetchRecentContradictionsInsights(client, userId, 200),
-    ...VERDICTS.map(async (verdict) => {
-      const { count, error } = await client.from("contradictions")
-        .select("id", { count: "exact", head: true }).eq("user_id", userId).eq("verdict", verdict)
-      if (error) throw error
-      return count ?? 0
-    }),
-  ])
-  const byVerdict = Object.fromEntries(VERDICTS.map((verdict, index) => [verdict, counts[index]])) as Record<TensionVerdict, number>
-  const reviewed = byVerdict.confirmed + byVerdict.compatible + byVerdict.dismissed
-  return { tensions, counts: byVerdict, precision: reviewed ? byVerdict.confirmed / reviewed : null }
+  const tensions = await fetchRecentContradictionsInsights(client, userId)
+  const counts: Record<TensionVerdict, number> = { open: 0, confirmed: 0, compatible: 0, dismissed: 0 }
+  for (const { verdict } of tensions) counts[verdict]++
+  const reviewed = tensions.length - counts.open
+  return { tensions, counts, precision: reviewed ? counts.confirmed / reviewed : null }
 }
 
 /** Returns false when the row does not exist or belongs to someone else. */

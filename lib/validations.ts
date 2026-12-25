@@ -39,7 +39,8 @@ export const distillRequestSchema = z
   )
 
 // Distilled content schema (for validation of AI response)
-const textList = (maxItems: number) => z.array(z.string().max(5000))
+const MAX_ITEM_LENGTH = 5000
+const textList = (maxItems: number) => z.array(z.string().max(MAX_ITEM_LENGTH))
   .transform((items) => items.map((item) => item.trim()).filter(Boolean).slice(0, maxItems))
 
 export const distilledContentSchema = z.object({
@@ -74,11 +75,15 @@ export const createEntrySchema = z.object({
 
 export const scrapeSubstackSchema = z.object({ url: z.string().trim().min(1, "url is required").max(2000) })
 
+/** Accepts every topic that can be stored, so each topic the library offers can be selected. */
+const tagFilterSchema = z.array(z.string().trim().max(MAX_ITEM_LENGTH)).max(50).default([])
+
 export const semanticSearchQuerySchema = z.object({
   q: z.string().trim().min(2, "Enter at least 2 characters").max(200),
   limit: z.coerce.number().int().min(1).max(50).default(20),
   sourceFilter: sourceFilterSchema.default("all"),
   minQualityScore: z.coerce.number().min(0).max(100).default(0),
+  selectedTags: tagFilterSchema,
 })
 
 export const tensionVerdictSchema = z.enum(["open", "confirmed", "compatible", "dismissed"])
@@ -104,12 +109,16 @@ export const entriesSearchQuerySchema = z.object({
   searchQuery: z.string().trim().max(200).default(""),
   minQualityScore: z.coerce.number().min(0).max(100).default(0),
   sourceFilter: sourceFilterSchema.default("all"),
-  showLowQuality: z.boolean().default(false),
-  selectedTags: z.array(z.string().trim().min(1).max(50)).max(50).default([]),
+  showLowQuality: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  selectedTags: tagFilterSchema,
 })
 
-/** Same query params as `GET /api/entries` — used by dashboard bootstrap. */
-export const dashboardBootstrapQuerySchema = entriesSearchQuerySchema
+/** Each topic is its own `tag` parameter, because a topic may itself contain a comma. */
+export const readTagParams = (params: URLSearchParams) => params.getAll("tag").filter((tag) => tag.trim())
+
+/** Query parameters shared by `GET /api/entries` and `GET /api/dashboard`. */
+export const parseEntriesQuery = (params: URLSearchParams) =>
+  entriesSearchQuerySchema.safeParse({ ...Object.fromEntries(params), selectedTags: readTagParams(params) })
 
 export const substackIntegrationSchema = z.object({
   sessionCookie: z

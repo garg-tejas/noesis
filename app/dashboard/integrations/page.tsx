@@ -46,40 +46,31 @@ export default function IntegrationsPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [isSyncing, setIsSyncing] = useState(false)
+  const [retryingId, setRetryingId] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
-    const integration = await fetchIntegration()
+  const applyIntegration = useCallback((integration: Integration, events: FailedEvent[]) => {
     setIntegration(integration)
+    setFailedEvents(events)
     if (integration) {
       setSyncLikes(integration.sync_likes)
       setSyncSaves(integration.sync_saves)
     }
   }, [])
 
-  const loadFailedEvents = useCallback(async () => {
-    setFailedEvents(await fetchFailedEvents())
-  }, [])
+  const reload = async () => applyIntegration(...await Promise.all([fetchIntegration(), fetchFailedEvents()]))
 
   useEffect(() => {
     const controller = new AbortController()
     Promise.all([fetchIntegration(controller.signal), fetchFailedEvents(controller.signal)])
-      .then(([integration, events]) => {
-        if (controller.signal.aborted) return
-        setIntegration(integration)
-        setFailedEvents(events)
-        if (integration) {
-          setSyncLikes(integration.sync_likes)
-          setSyncSaves(integration.sync_saves)
-        }
-      })
+      .then(([integration, events]) => { if (!controller.signal.aborted) applyIntegration(integration, events) })
       .catch((err) => {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Could not load integration")
       })
       .finally(() => { if (!controller.signal.aborted) setIsLoading(false) })
     return () => controller.abort()
-  }, [])
+  }, [applyIntegration])
 
   async function connect(event: FormEvent) {
     event.preventDefault()
@@ -96,7 +87,7 @@ export default function IntegrationsPage() {
       if (!response.ok) throw new Error(payload.error || "Could not connect Substack")
       setSessionCookie("")
       setMessage("Connected. You can sync now or wait for the next scheduled daily sync.")
-      await Promise.all([load(), loadFailedEvents()])
+      await reload()
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not connect Substack")
     } finally {
@@ -113,10 +104,10 @@ export default function IntegrationsPage() {
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.error || "Sync failed")
       setMessage(`Sync complete: discovered ${payload.discovered} interactions and added or updated ${payload.processed} items.`)
-      await Promise.all([load(), loadFailedEvents()])
+      await reload()
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sync failed")
-      await Promise.all([load(), loadFailedEvents()]).catch(() => undefined)
+      await reload().catch(() => undefined)
     } finally {
       setIsSyncing(false)
     }
@@ -126,29 +117,34 @@ export default function IntegrationsPage() {
     if (!window.confirm("Disconnect Substack? Stored session credentials will be deleted.")) return
     setError(null)
     setMessage(null)
-    const response = await fetch("/api/integrations/substack", { method: "DELETE" })
-    if (!response.ok) {
-      const payload = await response.json().catch(() => null)
-      setError(payload?.error || "Could not disconnect Substack")
-      return
+    try {
+      const response = await fetch("/api/integrations/substack", { method: "DELETE" })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.error || "Could not disconnect Substack")
+      setIntegration(null)
+      setFailedEvents([])
+      setMessage("Substack disconnected and its stored session was deleted.")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not disconnect Substack")
     }
-    setIntegration(null)
-    setFailedEvents([])
-    setMessage("Substack disconnected and its stored session was deleted.")
   }
 
   async function retryFailedEvent(eventId: string) {
     setError(null)
     setMessage(null)
-    const response = await fetch(`/api/integrations/substack/events/${eventId}/retry`, { method: "POST" })
-    const payload = await response.json()
-    if (!response.ok) {
-      setError(payload.error || "Retry failed")
-    } else {
+    setRetryingId(eventId)
+    try {
+      const response = await fetch(`/api/integrations/substack/events/${eventId}/retry`, { method: "POST" })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.error || "Retry failed")
       setMessage(payload.processed ? "Article added to your library." : "The retry completed without adding an item.")
       if (payload.processed) setActiveTab("connection")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Retry failed")
+    } finally {
+      await reload().catch(() => undefined)
+      setRetryingId(null)
     }
-    await Promise.all([load(), loadFailedEvents()]).catch(() => undefined)
   }
 
   const statusCopy = integration?.status === "reauth_required"
@@ -189,7 +185,7 @@ export default function IntegrationsPage() {
             {activeTab === "attention" ? (
               <div className="space-y-3">
                 <div><h2 className="font-serif text-2xl">Articles needing attention</h2><p className="mt-1 text-sm leading-6 text-stone-600">No automatic retries. Each button below makes exactly one new attempt, and failed items remain here until one succeeds.</p></div>
-                {failedEvents.map((event) => <article key={event.id} className="rounded-2xl border border-red-100 bg-red-50/40 p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0"><p className="text-xs font-bold uppercase tracking-[0.16em] text-red-700">{event.interaction_type} · Attempt {event.attempt_count}</p><a href={event.post_url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-sm font-semibold text-stone-900 underline decoration-stone-300 underline-offset-4 hover:decoration-stone-900">{event.post_url}</a><p className="mt-2 text-xs leading-5 text-red-800">{event.error || "Unknown sync error"}</p></div><button onClick={() => retryFailedEvent(event.id)} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-red-700 px-3 py-2 text-sm font-semibold text-white transition hover:bg-red-800"><RefreshCw className="h-4 w-4" /> Retry once</button></div></article>)}
+                {failedEvents.map((event) => <article key={event.id} className="rounded-2xl border border-red-100 bg-red-50/40 p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0"><p className="text-xs font-bold uppercase tracking-[0.16em] text-red-700">{event.interaction_type} · Attempt {event.attempt_count}</p><a href={event.post_url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-sm font-semibold text-stone-900 underline decoration-stone-300 underline-offset-4 hover:decoration-stone-900">{event.post_url}</a><p className="mt-2 text-xs leading-5 text-red-800">{event.error || "Unknown sync error"}</p></div><button onClick={() => retryFailedEvent(event.id)} disabled={retryingId !== null} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-red-700 px-3 py-2 text-sm font-semibold text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${retryingId === event.id ? "animate-spin" : ""}`} /> Retry once</button></div></article>)}
               </div>
             ) : null}
 

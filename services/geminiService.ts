@@ -67,44 +67,9 @@ const isRetriableError = (error: unknown): boolean => {
   if (error instanceof AIServiceError) {
     return error.retriable ?? error.code === "UPSTREAM_TIMEOUT";
   }
-  // The SDK reports the HTTP status; text matching below is only for network errors.
+  // The SDK reports the HTTP status. An error without one never got an answer: the network failed.
   const status = (error as { status?: unknown } | null)?.status;
-  if (typeof status === "number") return status === 408 || status === 429 || status >= 500;
-
-  const message = error instanceof Error ? error.message.toLowerCase() : "";
-  if (!message) return true;
-
-  const nonRetriableHints = [
-    "api key",
-    "unauthorized",
-    "forbidden",
-    "permission",
-    "invalid",
-    "malformed",
-    "schema",
-    "not found",
-  ];
-  if (nonRetriableHints.some((hint) => message.includes(hint))) {
-    return false;
-  }
-
-  const retriableHints = [
-    "timeout",
-    "timed out",
-    "deadline",
-    "429",
-    "500",
-    "502",
-    "503",
-    "504",
-    "network",
-    "econn",
-    "temporar",
-    "unavailable",
-    "rate limit",
-    "overload",
-  ];
-  return retriableHints.some((hint) => message.includes(hint));
+  return typeof status !== "number" || status === 408 || status === 429 || status >= 500;
 };
 
 const withTimeout = async <T>(

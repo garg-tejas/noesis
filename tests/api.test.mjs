@@ -287,3 +287,48 @@ test("500 responses carry a fixed message, never the cause", async () => {
     app.db = db
   }
 })
+
+test("a dropped connection to the model is retried like any other outage", async () => {
+  const { POST } = await route("distill")
+  const answers = [new TypeError("fetch failed"), new Error("socket hang up"), JSON.stringify(distilled())]
+  app.generate = () => { const answer = answers.shift(); if (answer instanceof Error) throw answer; return answer }
+  assert.equal((await call(POST, { method: "POST", body: { sourceType: "blog", rawText: "text" } })).status, 200)
+  assert.equal(app.calls.generate.length, 3)
+})
+
+test("scrape: the reader is told what went wrong with the post, not that the AI is down", async () => {
+  const { toApiClientError, toUserFacingErrorMessage } = await import("../lib/api/client-errors.ts")
+  const { POST } = await route("scrape/substack")
+  app.https = () => ({ json: { title: "T", body_text: "" } })
+  const paywalled = await call(POST, { method: "POST", body: { url: "https://a.substack.com/p/x" } })
+  assert.equal(paywalled.status, 422)
+  assert.equal(toUserFacingErrorMessage(toApiClientError(paywalled, paywalled.json, "fallback"), "fallback"), "Post has no public text (it may be paywalled)")
+})
+
+test("ledger: every tension is listed, so the list always matches the counts", async () => {
+  const { GET } = await route("contradictions")
+  for (let i = 0; i < 24; i++) await addEntry(db, ALICE)
+  await db.query(`insert into contradictions (user_id, item1_id, item2_id, description, verdict, created_at)
+    select $1, a.id, b.id, 'x', case when row_number() over () <= 40 then 'confirmed' else 'open' end, now() + row_number() over () * interval '1 second'
+    from knowledge_entries a join knowledge_entries b on a.id < b.id limit 250`, [ALICE])
+  const { tensions, counts, precision } = (await call(GET)).json
+  assert.deepEqual([counts.open, counts.confirmed, precision], [210, 40, 1])
+  assert.equal(tensions.filter((tension) => tension.verdict === "confirmed").length, 40)
+  assert.equal((await call((await route("contradictions/recent")).GET, { url: "http://localhost/api?limit=3" })).json.contradictions.length, 3)
+})
+
+test("topics with a comma or a long name can be selected, in the list and in search by meaning", async () => {
+  const long = "a topic name that is well over fifty characters long, as models sometimes write"
+  const id = await addEntry(db, ALICE, { distilled: distilled({ tags: ["Health, Fitness", long] }) })
+  await addEntry(db, ALICE, { distilled: distilled({ tags: ["Health"] }) })
+  for (const tag of ["Health, Fitness", long]) {
+    const query = `tag=${encodeURIComponent(tag)}`
+    for (const path of ["entries", "dashboard"]) {
+      const { json } = await call((await route(path)).GET, { url: `http://localhost/api?${query}` })
+      assert.deepEqual((json.entries ?? json).data.map((entry) => entry.id), [id], path)
+    }
+    const { json } = await call((await route("search")).GET, { url: `http://localhost/api?q=idea&${query}` })
+    assert.deepEqual(json.results.map((hit) => hit.entry.id), [id])
+  }
+  assert.equal((await call((await route("search")).GET, { url: "http://localhost/api?q=idea" })).json.results.length, 2)
+})

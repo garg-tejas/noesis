@@ -12,11 +12,14 @@ import {
   PenLine,
   Save,
 } from "lucide-react"
-import { toggleFavorite, deleteEntry, updateEntry } from "../services/storageService"
+import { deleteEntry, updateEntry } from "../services/storageService"
+
+/** What a card changed about its entry, or null when it deleted the entry. */
+export type EntryChange = Pick<Partial<KnowledgeEntry>, "isFavorite" | "userNotes"> | null
 
 interface KnowledgeCardProps {
   entry: KnowledgeEntry
-  onUpdate: () => void
+  onUpdate: (change: EntryChange) => void
   searchQuery?: string
   readOnly?: boolean
 }
@@ -30,7 +33,9 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
   const [isExpanded, setIsExpanded] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [noteText, setNoteText] = useState(entry.userNotes || "")
-  const [isNoteDirty, setIsNoteDirty] = useState(false)
+  // Compared with the text on screen, so words typed while a save is running still count as unsaved.
+  const [savedNote, setSavedNote] = useState(noteText)
+  const isNoteDirty = noteText !== savedNote
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   const { distilled } = entry
@@ -53,12 +58,13 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
     setActionError(null)
     if (readOnly) return
     try {
-      await toggleFavorite(entry.id)
-      onUpdate()
+      const change = { isFavorite: !entry.isFavorite }
+      await updateEntry(entry.id, change)
+      onUpdate(change)
     } catch (error) {
       setActionError("Could not update the favorite. Please try again.")
     }
-  }, [entry.id, onUpdate, readOnly])
+  }, [entry.id, entry.isFavorite, onUpdate, readOnly])
 
   const handleDelete = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -67,7 +73,7 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
     if (confirm("Are you sure you want to delete this insight?")) {
       try {
         await deleteEntry(entry.id)
-        onUpdate()
+        onUpdate(null)
       } catch (error) {
         setActionError("Could not delete this source. Please try again.")
       }
@@ -79,8 +85,8 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
       setActionError(null)
       try {
         await updateEntry(entry.id, { userNotes: noteText })
-        setIsNoteDirty(false)
-        onUpdate()
+        setSavedNote(noteText)
+        onUpdate({ userNotes: noteText })
       } catch (error) {
         setActionError("Could not save your note. Your text is still here; please retry.")
       }
@@ -89,7 +95,6 @@ const KnowledgeCard: React.FC<KnowledgeCardProps> = memo(({ entry, onUpdate, sea
 
   const handleNoteChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setNoteText(e.target.value)
-    setIsNoteDirty(true)
   }, [])
 
   const handleBadgeClick = useCallback((e: React.MouseEvent) => {

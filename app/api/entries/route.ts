@@ -1,6 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
-import { createEntrySchema, entriesSearchQuerySchema } from "@/lib/validations"
+import { createEntrySchema, parseEntriesQuery } from "@/lib/validations"
 import { createEntryForUser, searchEntriesForUser } from "@/services/storageService"
 import { indexMissingEntries } from "@/services/embeddingService"
 import { errorResponse } from "@/lib/api/errors"
@@ -22,32 +22,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const searchParams = request.nextUrl.searchParams
-    const rawShowLowQuality = searchParams.get("showLowQuality")
-    const showLowQuality =
-      rawShowLowQuality === null
-        ? undefined
-        : rawShowLowQuality === "true"
-          ? true
-          : rawShowLowQuality === "false"
-            ? false
-            : rawShowLowQuality
-
-    const selectedTags = searchParams
-      .getAll("tag")
-      .flatMap((tag) => tag.split(","))
-      .map((tag) => tag.trim())
-      .filter(Boolean)
-
-    const parseResult = entriesSearchQuerySchema.safeParse({
-      page: searchParams.get("page") ?? undefined,
-      limit: searchParams.get("limit") ?? undefined,
-      searchQuery: searchParams.get("searchQuery") ?? undefined,
-      minQualityScore: searchParams.get("minQualityScore") ?? undefined,
-      sourceFilter: searchParams.get("sourceFilter") ?? undefined,
-      showLowQuality,
-      selectedTags: selectedTags.length > 0 ? selectedTags : undefined,
-    })
+    const parseResult = parseEntriesQuery(request.nextUrl.searchParams)
 
     if (!parseResult.success) {
       log.warn("request.validation_failed", {

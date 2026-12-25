@@ -1,6 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
-import { semanticSearchQuerySchema } from "@/lib/validations"
+import { readTagParams, semanticSearchQuerySchema } from "@/lib/validations"
 import { hybridSearchForUser } from "@/services/storageService"
 import { EMBEDDING_MODEL, embedTexts, indexMissingEntries } from "@/services/embeddingService"
 import { errorResponse } from "@/lib/api/errors"
@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
     limit: params.get("limit") ?? undefined,
     sourceFilter: params.get("sourceFilter") ?? undefined,
     minQualityScore: params.get("minQualityScore") ?? undefined,
+    selectedTags: readTagParams(params),
   })
   if (!parsed.success) return errorResponse(400, "VALIDATION_FAILED", "Invalid search", parsed.error.flatten())
 
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest) {
   if (limited) return limited
 
   try {
-    const { q, limit, sourceFilter, minQualityScore } = parsed.data
+    const { q, limit, sourceFilter, minQualityScore, selectedTags } = parsed.data
     const apiKey = process.env.GEMINI_API_KEY
     let embedding: number[] | null = null
     if (apiKey) {
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
     }
 
     const results = await hybridSearchForUser(
-      { query: q, embedding, embeddingModel: EMBEDDING_MODEL, sourceFilter, minQualityScore, limit },
+      { query: q, embedding, embeddingModel: EMBEDDING_MODEL, sourceFilter, minQualityScore, selectedTags, limit },
       user.id, supabaseClient
     )
     if (apiKey && embedding) {

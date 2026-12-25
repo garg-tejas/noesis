@@ -3,32 +3,29 @@
 import type React from "react"
 import { SourceComparisonEvidence } from "@/components/SourceComparisonEvidence"
 import Link from "next/link"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { X, Loader2, GitCompareArrows, AlertTriangle } from "lucide-react"
 import type { KnowledgeEntry, Contradiction, ContradictionCoverage } from "../types"
 import { ApiClientError, toApiClientError, toUserFacingErrorMessage } from "@/lib/api/client-errors"
 import { useRouter } from "next/navigation"
-import { MAX_COMPARISON_ENTRIES } from "@/lib/contradiction-candidates"
 import { contradictionRequestKey, scheduleAbortableRequest } from "@/lib/request-lifecycle"
 import type { ContradictionReview } from "@/lib/contradiction-evidence"
 
 interface ContradictionModalProps {
-  isOpen: boolean
   onClose: () => void
+  /** The newest sources, already capped at the size of one comparison. */
   entries: KnowledgeEntry[]
-  onAnalyzed?: () => void
+  librarySize: number
+  onAnalyzed: () => void
 }
 
-const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClose, entries: allEntries, onAnalyzed }) => {
-  // The library arrives newest first, so the cap keeps the most recent sources.
-  const entries = useMemo(() => allEntries.slice(0, MAX_COMPARISON_ENTRIES), [allEntries])
+const ContradictionDialog: React.FC<ContradictionModalProps> = ({ onClose, entries, librarySize, onAnalyzed }) => {
   const router = useRouter()
   const canCompare = new Set(entries.map((entry) => entry.id)).size >= 2
   const [contradictions, setContradictions] = useState<Contradiction[]>([])
   const [coverage, setCoverage] = useState<ContradictionCoverage | null>(null)
   const [review, setReview] = useState<ContradictionReview | null>(null)
   const [loading, setLoading] = useState(canCompare)
-  const [analyzed, setAnalyzed] = useState(false)
   const [error, setError] = useState<string | null>(canCompare ? null : "At least two entries are required for a comparison.")
   const onAnalyzedRef = useRef(onAnalyzed)
   const onCloseRef = useRef(onClose)
@@ -42,7 +39,6 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClos
   }, [onAnalyzed, onClose])
 
   useEffect(() => {
-    if (!isOpen) return
     const previous = document.activeElement as HTMLElement | null
     const overflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
@@ -62,11 +58,9 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClos
     }
     document.addEventListener("keydown", keydown)
     return () => { document.removeEventListener("keydown", keydown); document.body.style.overflow = overflow; previous?.focus() }
-  }, [isOpen])
+  }, [])
 
   useEffect(() => {
-    if (!isOpen) return
-
     const entryIds = JSON.parse(requestKey) as string[]
     if (entryIds.length < 2) {
       return
@@ -93,7 +87,7 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClos
           setContradictions(data.contradictions)
           setCoverage(data.coverage || null)
           setReview(data.review || null)
-          onAnalyzedRef.current?.()
+          onAnalyzedRef.current()
         },
         error: (error) => {
           console.error("Contradiction analysis error:", error)
@@ -104,10 +98,7 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClos
             setError(error instanceof Error ? error.message : "Unknown error occurred")
           }
         },
-        settled: () => {
-          setLoading(false)
-          setAnalyzed(true)
-        },
+        settled: () => setLoading(false),
       }
     )
     cancelRequestRef.current = cancel
@@ -115,13 +106,12 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClos
       cancel()
       if (cancelRequestRef.current === cancel) cancelRequestRef.current = null
     }
-  }, [isOpen, requestKey, router])
+  }, [requestKey, router])
 
   const close = () => {
     cancelRequestRef.current?.()
     onClose()
   }
-
 
   const downloadReview = () => {
     if (!review) return
@@ -137,7 +127,7 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClos
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  if (!isOpen) return null
+  const uncheckedPairs = coverage ? coverage.skippedPairs + coverage.failedPairs : 0
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
@@ -159,14 +149,14 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClos
 
         <div className="p-6 overflow-y-auto bg-[#f5f3ed] flex-1">
           {coverage && !loading && !error ? (
-            <div role="status" className={`mb-4 rounded-lg border p-4 text-sm ${coverage.complete ? "border-gray-200 bg-white text-gray-600" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
-              <p className="font-medium">{coverage.complete ? "Shared-tag comparison complete" : "Partial comparison"}</p>
+            <div role="status" className={`mb-4 rounded-lg border p-4 text-sm ${!uncheckedPairs ? "border-gray-200 bg-white text-gray-600" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
+              <p className="font-medium">{!uncheckedPairs ? "Shared-tag comparison complete" : "Partial comparison"}</p>
               <p className="mt-1">
                 Checked {coverage.analyzedPairs} of {coverage.candidatePairs} candidate pairs across {coverage.analyzedEntries} of {coverage.totalEntries} entries.
                 {" "}Only entries sharing a nonempty topic tag are candidates; entries without shared tags were not compared.
               </p>
-              {allEntries.length > entries.length ? <p className="mt-1">Your library has {allEntries.length} sources. This scan covers the {entries.length} most recent.</p> : null}
-              {!coverage.complete ? (
+              {librarySize > entries.length ? <p className="mt-1">Your library has {librarySize} sources. This scan covers the {entries.length} most recent.</p> : null}
+              {uncheckedPairs ? (
                 <p className="mt-1">
                   {coverage.skippedPairs - (coverage.sourceUnavailablePairs ?? 0)} pairs were skipped at the analysis limit; {coverage.sourceUnavailablePairs ?? 0} lack stored source text; {coverage.failedPairs} could not be checked because a request failed.
                   {" "}These pairs remain unchecked. Repeating the same scan checks the same candidates and does not resume from this limit.
@@ -194,14 +184,8 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClos
             </div>
           ) : contradictions.length === 0 ? (
             <div className="text-center py-12 text-gray-500">
-              {analyzed ? (
-                <>
-                  <p className="text-lg font-medium text-gray-700">No potential contradictions returned.</p>
-                  <p className="text-sm mt-1">This comparison does not establish that your knowledge base is consistent.</p>
-                </>
-              ) : (
-                <p>Waiting to analyze...</p>
-              )}
+              <p className="text-lg font-medium text-gray-700">No potential contradictions returned.</p>
+              <p className="text-sm mt-1">This comparison does not establish that your knowledge base is consistent.</p>
             </div>
           ) : (
             <div className="space-y-4">
@@ -237,9 +221,7 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ isOpen, onClos
 
 // Closing or changing the selected IDs starts a fresh comparison. A keyed
 // mount also cancels the old request before its results can reach the new view.
-const ContradictionModal: React.FC<ContradictionModalProps> = (props) => {
-  if (!props.isOpen) return null
-  return <ContradictionDialog key={contradictionRequestKey(props.entries.map((entry) => entry.id))} {...props} />
-}
+const ContradictionModal: React.FC<ContradictionModalProps> = (props) =>
+  <ContradictionDialog key={contradictionRequestKey(props.entries.map((entry) => entry.id))} {...props} />
 
 export default ContradictionModal

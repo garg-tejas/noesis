@@ -33,19 +33,17 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser()
 
-  // Redirect to dashboard if accessing auth pages and already authenticated
-  if (request.nextUrl.pathname.startsWith("/auth") && user) {
+  // getUser() may have rotated the session, so a redirect has to carry the new cookies too.
+  const redirectTo = (pathname: string) => {
     const url = request.nextUrl.clone()
-    url.pathname = "/dashboard"
-    return NextResponse.redirect(url)
+    url.pathname = pathname
+    const response = NextResponse.redirect(url)
+    supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie))
+    return response
   }
 
-  // Protect dashboard and other app routes - redirect unauthenticated users to login
-  if (request.nextUrl.pathname.startsWith("/dashboard") && !user) {
-    const url = request.nextUrl.clone()
-    url.pathname = "/auth/login"
-    return NextResponse.redirect(url)
-  }
+  if (request.nextUrl.pathname.startsWith("/auth") && user) return redirectTo("/dashboard")
+  if (request.nextUrl.pathname.startsWith("/dashboard") && !user) return redirectTo("/auth/login")
 
   return supabaseResponse
 }

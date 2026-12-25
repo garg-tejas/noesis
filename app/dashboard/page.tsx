@@ -28,10 +28,13 @@ const ContradictionModal = dynamic(() => import("@/components/ContradictionModal
 import { DashboardSkeleton } from "@/components/ui/skeleton"
 import {
     getEntries,
-    getAllEntries,
+    getRecentEntries,
     getDashboardBootstrap,
+    type EntrySearchResult,
+    type RecentEntries,
 } from "@/services/storageService"
 import { createClient } from "@/lib/supabase/client"
+import { scheduleAbortableRequest } from "@/lib/request-lifecycle"
 import { ApiClientError, toUserFacingErrorMessage } from "@/lib/api/client-errors"
 import type {
     KnowledgeEntry,
@@ -40,6 +43,7 @@ import type {
 } from "@/types"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
+import { MAX_COMPARISON_ENTRIES } from "@/lib/contradiction-candidates"
 
 const SEARCH_DEBOUNCE_MS = 300
 
@@ -57,17 +61,14 @@ export default function DashboardPage() {
         hasMore: false,
     })
     const [isModalOpen, setIsModalOpen] = useState(false)
-    const [isContradictionModalOpen, setIsContradictionModalOpen] = useState(false)
-    const [allEntriesForContradictions, setAllEntriesForContradictions] = useState<KnowledgeEntry[]>([])
+    const [comparison, setComparison] = useState<RecentEntries | null>(null)
     const [userEmail, setUserEmail] = useState<string>("")
     const [isLoading, setIsLoading] = useState(true)
     const [isRefreshing, setIsRefreshing] = useState(false)
     const [isAuthenticated, setIsAuthenticated] = useState(false)
     const [queryError, setQueryError] = useState<string | null>(null)
-    const [statsError, setStatsError] = useState<string | null>(null)
     const [dashboardStats, setDashboardStats] = useState<DashboardStats | null>(null)
 
-    // Filter state
     const [filters, setFilters] = useState<FilterState>({
         searchQuery: "",
         minQualityScore: 0,
@@ -77,20 +78,15 @@ export default function DashboardPage() {
     const [showLowQuality, setShowLowQuality] = useState(false)
     const [searchByIdea, setSearchByIdea] = useState(false)
     const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("")
-    const entriesRequestIdRef = useRef(0)
-    const entriesAbortControllerRef = useRef<AbortController | null>(null)
-    const initialDashboardLoaded = useRef(false)
-    const dashboardBootstrapStarted = useRef(false)
+    const [reloadCount, setReloadCount] = useState(0)
+    const statsStaleRef = useRef(true)
 
-    const hasActiveFilters = useMemo(() => {
-        return (
-            filters.searchQuery.trim().length > 0 ||
-            filters.minQualityScore > 0 ||
-            filters.selectedTags.length > 0 ||
-            filters.sourceFilter !== "all" ||
-            showLowQuality
-        )
-    }, [filters, showLowQuality])
+    const hasActiveFilters =
+        filters.searchQuery.trim().length > 0 ||
+        filters.minQualityScore > 0 ||
+        filters.selectedTags.length > 0 ||
+        filters.sourceFilter !== "all" ||
+        showLowQuality
 
     useEffect(() => {
         const init = async () => {
@@ -119,167 +115,66 @@ export default function DashboardPage() {
         return () => clearTimeout(timeoutId)
     }, [filters.searchQuery])
 
-    const refreshData = useCallback(async () => {
+    const entryQuery = useMemo(() => ({
+        page: currentPage,
+        limit: 20,
+        searchQuery: debouncedSearchQuery,
+        minQualityScore: filters.minQualityScore,
+        selectedTags: filters.selectedTags,
+        sourceFilter: filters.sourceFilter,
+        showLowQuality,
+    }), [
+        currentPage,
+        debouncedSearchQuery,
+        filters.minQualityScore,
+        filters.selectedTags,
+        filters.sourceFilter,
+        showLowQuality,
+    ])
+
+    const showError = useCallback((error: unknown, fallback: string) => {
+        console.error(fallback, error)
+        if (error instanceof ApiClientError && error.code === "UNAUTHORIZED") {
+            router.push("/auth/login")
+            return
+        }
+        setQueryError(error instanceof ApiClientError ? toUserFacingErrorMessage(error, fallback) : fallback)
+    }, [router])
+
+    // A new query or change replaces the running request, so an older response never overwrites a newer one.
+    useEffect(() => {
         if (!isAuthenticated) return
-
-        const requestId = entriesRequestIdRef.current + 1
-        entriesRequestIdRef.current = requestId
-        entriesAbortControllerRef.current?.abort()
-
-        const abortController = new AbortController()
-        entriesAbortControllerRef.current = abortController
-
-        try {
-            setIsRefreshing(true)
-            setQueryError(null)
-
-            const result = await getEntries({
-                page: currentPage,
-                limit: 20,
-                searchQuery: debouncedSearchQuery,
-                minQualityScore: filters.minQualityScore,
-                selectedTags: filters.selectedTags,
-                sourceFilter: filters.sourceFilter,
-                showLowQuality,
-            }, {
-                signal: abortController.signal,
-            })
-
-            if (requestId !== entriesRequestIdRef.current || abortController.signal.aborted) {
-                return
-            }
-
-            setEntries(result.data)
-            setAvailableTags(result.availableTags)
-            setPagination(result.pagination)
-        } catch (error) {
-            const isAbortError = error instanceof DOMException && error.name === "AbortError"
-            if (isAbortError || abortController.signal.aborted || requestId !== entriesRequestIdRef.current) {
-                return
-            }
-
-            console.error("Failed to load entries:", error)
-            if (error instanceof ApiClientError && error.code === "UNAUTHORIZED") {
-                router.push("/auth/login")
-                return
-            }
-            if (error instanceof ApiClientError) {
-                setQueryError(toUserFacingErrorMessage(error, "Failed to load entries"))
-            } else {
-                setQueryError("Failed to load entries. Please try again.")
-            }
-        } finally {
-            if (requestId === entriesRequestIdRef.current) {
-                setIsLoading(false)
-                setIsRefreshing(false)
-            }
-        }
-    }, [
-        currentPage,
-        debouncedSearchQuery,
-        filters.minQualityScore,
-        filters.selectedTags,
-        filters.sourceFilter,
-        isAuthenticated,
-        router,
-        showLowQuality,
-    ])
-
-    const fetchAndApplyDashboardBootstrap = useCallback(async () => {
-        const result = await getDashboardBootstrap({
-            page: currentPage,
-            limit: 20,
-            searchQuery: debouncedSearchQuery,
-            minQualityScore: filters.minQualityScore,
-            selectedTags: filters.selectedTags,
-            sourceFilter: filters.sourceFilter,
-            showLowQuality,
-        })
-        setEntries(result.entries.data)
-        setAvailableTags(result.entries.availableTags)
-        setPagination(result.entries.pagination)
-        setDashboardStats(result.stats)
-    }, [
-        currentPage,
-        debouncedSearchQuery,
-        filters.minQualityScore,
-        filters.selectedTags,
-        filters.sourceFilter,
-        showLowQuality,
-    ])
-
-    useEffect(() => {
-        if (!isAuthenticated) {
-            initialDashboardLoaded.current = false
-            dashboardBootstrapStarted.current = false
-            return
-        }
-
-        if (!initialDashboardLoaded.current) {
-            if (dashboardBootstrapStarted.current) return
-            dashboardBootstrapStarted.current = true
-            void (async () => {
-                try {
-                    setIsRefreshing(true)
-                    setQueryError(null)
-                    setStatsError(null)
-                    await fetchAndApplyDashboardBootstrap()
-                    initialDashboardLoaded.current = true
-                } catch (error) {
-                    initialDashboardLoaded.current = false
-                    console.error("Failed to bootstrap dashboard:", error)
-                    if (error instanceof ApiClientError && error.code === "UNAUTHORIZED") {
-                        router.push("/auth/login")
-                        return
-                    }
-                    if (error instanceof ApiClientError) {
-                        setQueryError(toUserFacingErrorMessage(error, "Failed to load dashboard."))
-                        setStatsError(toUserFacingErrorMessage(error, "Unable to load dashboard insights right now."))
-                    } else {
-                        setQueryError("Failed to load dashboard. Please try again.")
-                        setStatsError("Unable to load dashboard insights right now.")
-                    }
-                } finally {
-                    dashboardBootstrapStarted.current = false
-                    setIsLoading(false)
-                    setIsRefreshing(false)
-                }
-            })()
-            return
-        }
-
-        void refreshData()
-    }, [isAuthenticated, refreshData, fetchAndApplyDashboardBootstrap, router])
-
-    useEffect(() => {
-        return () => {
-            entriesAbortControllerRef.current?.abort()
-        }
-    }, [])
-
-    const handleDataMutation = useCallback(() => {
-        void (async () => {
-            try {
+        return scheduleAbortableRequest(
+            async (signal): Promise<{ entries: EntrySearchResult; stats?: DashboardStats }> => {
                 setIsRefreshing(true)
                 setQueryError(null)
-                setStatsError(null)
-                await fetchAndApplyDashboardBootstrap()
-            } catch (error) {
-                console.error("Failed to refresh dashboard after change:", error)
-                if (error instanceof ApiClientError && error.code === "UNAUTHORIZED") {
-                    router.push("/auth/login")
-                    return
-                }
-                if (error instanceof ApiClientError) {
-                    setQueryError(toUserFacingErrorMessage(error, "Failed to refresh dashboard."))
-                } else {
-                    setQueryError("Failed to refresh dashboard. Please try again.")
-                }
-            } finally {
-                setIsRefreshing(false)
+                return statsStaleRef.current
+                    ? getDashboardBootstrap(entryQuery, signal)
+                    : { entries: await getEntries(entryQuery, signal) }
+            },
+            {
+                success: ({ entries, stats }) => {
+                    if (stats) {
+                        statsStaleRef.current = false
+                        setDashboardStats(stats)
+                    }
+                    setEntries(entries.data)
+                    setAvailableTags(entries.availableTags)
+                    setPagination(entries.pagination)
+                },
+                error: (error) => showError(error, "Failed to load your library. Please try again."),
+                settled: () => {
+                    setIsLoading(false)
+                    setIsRefreshing(false)
+                },
             }
-        })()
-    }, [fetchAndApplyDashboardBootstrap, router])
+        )
+    }, [isAuthenticated, entryQuery, reloadCount, showError])
+
+    const handleDataMutation = useCallback(() => {
+        statsStaleRef.current = true
+        setReloadCount((count) => count + 1)
+    }, [])
 
     const handleLogout = async () => {
         const supabase = createClient()
@@ -290,31 +185,20 @@ export default function DashboardPage() {
 
     const toggleTag = useCallback((tag: string) => {
         setCurrentPage(1)
-        setFilters((prev) => {
-            const selectedTagsSet = new Set(prev.selectedTags)
-            if (selectedTagsSet.has(tag)) {
-                selectedTagsSet.delete(tag)
-            } else {
-                selectedTagsSet.add(tag)
-            }
-            return {
-                ...prev,
-                selectedTags: Array.from(selectedTagsSet),
-            }
-        })
+        setFilters((prev) => ({
+            ...prev,
+            selectedTags: prev.selectedTags.includes(tag)
+                ? prev.selectedTags.filter((selected) => selected !== tag)
+                : [...prev.selectedTags, tag],
+        }))
     }, [])
 
     const openComparison = async () => {
         try {
             setQueryError(null)
-            setAllEntriesForContradictions(await getAllEntries())
-            setIsContradictionModalOpen(true)
+            setComparison(await getRecentEntries(MAX_COMPARISON_ENTRIES))
         } catch (error) {
-            if (error instanceof ApiClientError && error.code === "UNAUTHORIZED") {
-                router.push("/auth/login")
-                return
-            }
-            setQueryError(error instanceof ApiClientError ? toUserFacingErrorMessage(error, "Unable to load sources for comparison.") : "Unable to load sources for comparison.")
+            showError(error, "Unable to load sources for comparison.")
         }
     }
 
@@ -357,15 +241,14 @@ export default function DashboardPage() {
                 <section aria-label="Library overview" className="desk-stats">
                     {[{ label: "Saved sources", value: dashboardStats?.totalEntries }, { label: "Model score / 100", value: dashboardStats?.averageQualityScore }, { label: "Favorites", value: dashboardStats?.favoriteEntries }, { label: "Tracked tensions", value: dashboardStats?.contradictionCount }].map(stat => <div key={stat.label}><p className="desk-label text-muted-foreground">{stat.label}</p><p className="font-display text-3xl mt-2">{stat.value ?? "—"}</p></div>)}
                 </section>
-                {queryError ? <div role="alert" className="border border-red-200 bg-red-50 p-4 mb-5 text-sm text-red-800">{queryError}<button className="ml-3 underline" onClick={() => handleDataMutation()}>Retry</button></div> : null}
-                {statsError ? <p role="status" className="text-sm text-primary mb-5">{statsError}</p> : null}
+                {queryError ? <div role="alert" className="border border-red-200 bg-red-50 p-4 mb-5 text-sm text-red-800">{queryError}<button className="ml-3 underline" onClick={handleDataMutation}>Retry</button></div> : null}
                 <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
                     <label className="relative flex-1 min-w-0 max-w-xl"><span className="sr-only">Search sources and personal notes</span><Search size={17} className="absolute left-3 top-3.5 text-muted-foreground" /><input type="search" value={filters.searchQuery} onChange={e => { setCurrentPage(1); setFilters(f => ({ ...f, searchQuery: e.target.value })) }} placeholder="Search sources, ideas, and notes..." className="w-full border border-border rounded-sm bg-card pl-10 pr-3 py-3 text-sm" /></label>
                     <label className="flex gap-2 items-center text-xs text-muted-foreground"><input type="checkbox" checked={searchByIdea} onChange={e => setSearchByIdea(e.target.checked)} />Search by meaning</label>
                     {hasActiveFilters ? <button className="text-xs underline underline-offset-4" onClick={() => { setCurrentPage(1); setShowLowQuality(false); setFilters({ searchQuery: "", minQualityScore: 0, selectedTags: [], sourceFilter: "all" }) }}>Clear filters</button> : null}
                     <p role="status" className="desk-label text-muted-foreground">{isRefreshing ? "Updating sources..." : "Read / Interpret / Annotate"}</p>
                 </div>
-                {showMeaningSearch ? <MeaningSearch key={`${debouncedSearchQuery}|${filters.sourceFilter}|${meaningMinQuality}`} query={debouncedSearchQuery} sourceFilter={filters.sourceFilter} minQualityScore={meaningMinQuality} onUpdate={handleDataMutation} /> : <>
+                {showMeaningSearch ? <MeaningSearch key={`${debouncedSearchQuery}|${filters.sourceFilter}|${meaningMinQuality}|${JSON.stringify(filters.selectedTags)}`} query={debouncedSearchQuery} sourceFilter={filters.sourceFilter} minQualityScore={meaningMinQuality} selectedTags={filters.selectedTags} onUpdate={handleDataMutation} /> : <>
                 <section aria-label="Saved sources" aria-busy={isRefreshing}>
                     {pagination.total === 0 && !queryError ? <div className="border-y border-border py-16 max-w-2xl"><BookOpen size={28} className="text-primary mb-6" /><h2 className="text-3xl">{hasActiveFilters ? "No sources in this view." : "Begin with something worth reading."}</h2><p className="text-muted-foreground leading-7 mt-4">{hasActiveFilters ? "Try a different topic, score threshold, or search phrase." : "Save an article, a thread, or a video. Keep the source, distill the ideas, and add your own interpretation."}</p>{!hasActiveFilters ? <button onClick={() => setIsModalOpen(true)} className="desk-link desk-link-primary mt-6">Add your first source <Plus size={16} /></button> : null}</div> : entries.map(entry => <KnowledgeCard key={entry.id} entry={entry} onUpdate={handleDataMutation} searchQuery={filters.searchQuery} />)}
                 </section>
@@ -374,7 +257,7 @@ export default function DashboardPage() {
                 {dashboardStats ? <details className="border-t border-border mt-10 py-5 text-sm text-muted-foreground"><summary className="cursor-pointer desk-label">Collection composition</summary><div className="flex flex-wrap gap-x-7 gap-y-3 mt-5"><span>Threads: {dashboardStats.sourceBreakdown.twitter}</span><span>Articles: {dashboardStats.sourceBreakdown.blog}</span><span>Video: {dashboardStats.sourceBreakdown.youtube}</span><span>Substack: {dashboardStats.sourceBreakdown.substack}</span><span>Other: {dashboardStats.sourceBreakdown.other}</span></div><p className="mt-4">Model score bands: high {dashboardStats.qualityBands.high}, medium {dashboardStats.qualityBands.medium}, low {dashboardStats.qualityBands.low}</p><div className="flex flex-wrap gap-2 mt-4">{dashboardStats.topTags.map(item => <button key={item.tag} className="source-tag" onClick={() => toggleTag(item.tag)}>{item.tag} / {item.count}</button>)}</div></details> : null}
             </main>
             <IngestionModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onSuccess={handleDataMutation} />
-            <ContradictionModal isOpen={isContradictionModalOpen} onClose={() => { setIsContradictionModalOpen(false); setAllEntriesForContradictions([]) }} onAnalyzed={handleDataMutation} entries={allEntriesForContradictions} />
+            {comparison ? <ContradictionModal onClose={() => setComparison(null)} onAnalyzed={handleDataMutation} entries={comparison.entries} librarySize={comparison.total} /> : null}
         </div>
     )
 }

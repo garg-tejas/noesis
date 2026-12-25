@@ -148,18 +148,15 @@ const getPrimaryCoreIdea = (distilled: EntryLiteRow["distilled"]): string => {
 export async function fetchRecentContradictionsInsights(
   supabase: SupabaseClient,
   userId: string,
-  limit: number
+  limit = Infinity
 ): Promise<Tension[]> {
-  const { data: contradictionRows, error: contradictionError } = await supabase
+  const rows = await fetchAllRows<ContradictionRow>((from, to) => supabase
     .from("contradictions")
     .select("id, item1_id, item2_id, description, created_at, verdict, reviewed_at, evidence")
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
-    .limit(limit)
-
-  if (contradictionError) throw contradictionError
-
-  const rows = (contradictionRows || []) as ContradictionRow[]
+    .order("id")
+    .range(from, Math.min(to, limit - 1)))
   if (rows.length === 0) return []
 
   const entryIds = Array.from(new Set(rows.flatMap((row) => [row.item1_id, row.item2_id])))

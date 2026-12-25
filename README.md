@@ -22,7 +22,7 @@ _Entry 1: [Tips on writing your first research](https://letters.lossfunk.com/p/t
 - **No quote, no finding.** Every conflict must cite both sources word for word. In the offline check, all 20 genuine quote pairs pass and all 360 tampered ones are rejected.
 - **Tenant isolation is tested in Postgres, not assumed.** The test suite applies the real migrations to an in-process Postgres and attacks them as another user, as an anonymous caller and as the row's owner.
 - **Hybrid search in one SQL function.** Full-text and vector rankings are merged with reciprocal rank fusion, under row level security, and search falls back to keywords when the embedding API is down.
-- **94 tests, no credentials.** Route handlers run end to end against real SQL. Only the Supabase HTTP layer and the Gemini SDK are replaced.
+- **100 tests, no credentials.** Route handlers run end to end against real SQL. Only the Supabase HTTP layer and the Gemini SDK are replaced.
 
 ## Features
 
@@ -55,13 +55,13 @@ flowchart LR
 1. **Candidate planning** (`lib/contradiction-candidates.ts`): pure and deterministic, with no model dependency. Only pairs whose tags match after trimming and case-folding are scheduled, so there is no all-pairs comparison. An entry can sit in several topic batches, so a bridge entry does not hide pairs from its second topic. Limits are 1,000 pairs, 8 batches and 20 entries per batch, and deterministic ID ordering picks the same subset on every request. A batch of 20 entries can hold 190 pairs, so each batch is grown greedily by adding the entry that brings the most unscheduled pairs.
 2. **Batched model calls:** results outside a batch's schedule, self-pairs and reversed duplicates are discarded. A malformed upstream response fails its batch instead of passing as "no conflicts". Three batches run at a time under one time budget, and results keep batch order.
 3. **Evidence verification** (`lib/contradiction-evidence.ts`): the model must quote each entry's source excerpt (first 6,000 characters). Quotes are accepted only when they are an exact substring of the correct excerpt and long enough. Invented, paraphrased or out-of-excerpt quotes are rejected, as is one identical passage offered for both sides, and accepted ones carry exact offsets.
-4. **Coverage reporting:** the response carries candidate, analysed, skipped and failed pair counts plus the limits in force, and `coverage.complete` is set only when every scheduled batch succeeded.
+4. **Coverage reporting:** the response carries candidate, analysed, skipped and failed pair counts plus the limits in force, and `coverage.complete` is set only when every candidate pair was checked and no proposed conflict was rejected.
 5. **Portable review packet:** one click downloads JSON with source excerpts, SHA-256 hashes of the source and the excerpt, revalidated quote offsets, coverage, and the configured model alias.
 6. **Canonical persistence:** pairs are stored with `item1_id < item2_id`, deduplicated in the service layer and backed by a SQL uniqueness constraint. A pair is stored once even if the model words the conflict differently on the next run.
 
 ## Hybrid search
 
-`scripts/012_hybrid_search.sql` ranks a user's entries twice, by `ts_rank_cd` over a weighted full-text index and by cosine distance over 768-dimension embeddings, then adds `1 / (60 + rank)` from each list.
+`search_entries_hybrid` (`scripts/012_hybrid_search.sql`, with the topic filter added in `013`) ranks a user's entries twice, by `ts_rank_cd` over a weighted full-text index and by cosine distance over 768-dimension embeddings, then adds `1 / (60 + rank)` from each list.
 
 - **Exact vector scan, on purpose.** An approximate index picks neighbours across all tenants and applies the user filter afterwards, so a small library can lose its own best matches. Filtering by user first keeps recall at 100% and is cheap at personal-library size.
 - **Self-healing index.** Entries without a vector are embedded in the background after a save, a sync or a search. Changing the embedding model re-indexes, because vectors from different models are never compared.
@@ -123,7 +123,7 @@ The contradiction modal uses an abortable request lifecycle (`lib/request-lifecy
 pnpm lint && pnpm exec tsc --noEmit && pnpm test
 ```
 
-94 tests run offline with Node's built-in runner and need no credentials, network or model calls. They cover candidate planning, evidence validation, review output filtering, the request lifecycle and the rate limiter, plus the route handlers, Substack sync, SSRF guard, session encryption and every SQL migration on an in-process Postgres ([PGlite](https://pglite.dev)). CI runs lint, type-check, the tests, the offline evaluation, a production build and `pnpm audit --prod`.
+100 tests run offline with Node's built-in runner and need no credentials, network or model calls. They cover candidate planning, evidence validation, review output filtering, the request lifecycle and the rate limiter, plus the route handlers, Substack sync, SSRF guard, session encryption and every SQL migration on an in-process Postgres ([PGlite](https://pglite.dev)). CI runs lint, type-check, the tests, the offline evaluation, a production build and `pnpm audit --prod`.
 
 ## Setup
 

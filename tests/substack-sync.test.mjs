@@ -116,6 +116,20 @@ test("a failed article makes exactly one attempt per retry and keeps a readable 
   assert.equal((await events())[0].status, "processed")
 })
 
+test("a double-clicked retry runs once and does not blame the quota", async () => {
+  const integration = await connected()
+  feed.likes.items = [like("one")]
+  app.generate = () => { throw Object.assign(new Error("down"), { status: 503 }) }
+  await syncSubstackIntegration(app.adminClient(), integration)
+  app.calls.generate.length = 0
+  app.generate = () => JSON.stringify(distilled())
+  const { rows: [{ id }] } = await db.query("select id from substack_sync_events")
+  const results = await Promise.allSettled([retrySubstackEvent(app.adminClient(), ALICE, id), retrySubstackEvent(app.adminClient(), ALICE, id)])
+  assert.deepEqual(results.map((result) => result.value ?? result.reason.message).sort(), [1, "This article is already being retried"])
+  assert.equal(app.calls.generate.length, 1)
+  assert.equal((await events())[0].status, "processed")
+})
+
 test("disconnecting erases the stored session", async () => {
   await connected()
   assert.equal((await call(disconnect, { method: "DELETE" })).status, 200)

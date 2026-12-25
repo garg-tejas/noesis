@@ -84,10 +84,9 @@ export const toUserFacingErrorMessage = (
       return "The request is malformed. Please try again."
     case "CONFIG_ERROR":
       return "Service configuration is missing. Please try again later."
+    // The server says which upstream failed (the model or Substack) in words written for the reader.
     case "UPSTREAM_TIMEOUT":
-      return "AI processing timed out. Please try again."
     case "UPSTREAM_ERROR":
-      return "AI service is temporarily unavailable. Please try again."
     case "INTERNAL_ERROR":
     default:
       return error.message || fallbackMessage
