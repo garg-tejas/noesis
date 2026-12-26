@@ -131,12 +131,9 @@ const matchesSearchQuery = ({ distilled, author, userNotes, rawText }: Knowledge
   [distilled.context, author, userNotes ?? "", rawText ?? "", ...distilled.core_ideas, ...distilled.actionables, ...distilled.tags]
     .some((field) => field.toLowerCase().includes(query.toLowerCase()))
 
-const collectAvailableTags = (
-  rows: Array<{ distilled: KnowledgeEntry["distilled"] | null }>
-): string[] => {
+const collectAvailableTags = (rows: Array<{ tags?: unknown }>): string[] => {
   const availableTagMap = new Map<string, string>()
-  for (const row of rows) {
-    const tags = row.distilled?.tags
+  for (const { tags } of rows) {
     if (!Array.isArray(tags)) continue
     for (const tag of tags) {
       if (typeof tag !== "string") continue
@@ -185,14 +182,15 @@ export const searchEntriesForUser = async (
     const pagination = pageOf(page, limit, countHead.count ?? 0)
     const start = (pagination.page - 1) * limit
 
-    const { data, error } = await buildFilteredSelect(ENTRY_COLUMNS).range(start, start + limit - 1)
+    const [{ data, error }, tagRows] = await Promise.all([
+      buildFilteredSelect(ENTRY_COLUMNS).range(start, start + limit - 1),
+      fetchAllRows<{ tags: unknown }>((from, to) => buildFilteredSelect("tags:distilled->tags").range(from, to)),
+    ])
     if (error) throw error
 
     return {
       data: ((data || []) as unknown as KnowledgeEntryDbRow[]).map(mapDbRowToEntry),
-      availableTags: collectAvailableTags(
-        await fetchAllRows((from, to) => buildFilteredSelect("distilled").range(from, to))
-      ),
+      availableTags: collectAvailableTags(tagRows),
       pagination,
     }
   }
@@ -208,7 +206,7 @@ export const searchEntriesForUser = async (
 
   return {
     data: matches.slice(start, start + limit),
-    availableTags: collectAvailableTags(searched),
+    availableTags: collectAvailableTags(searched.map((entry) => entry.distilled)),
     pagination,
   }
 }

@@ -12,10 +12,8 @@ import type {
 type EntryStatsRow = {
   source_type: SourceType
   is_favorite: boolean
-  distilled: {
-    quality_score?: unknown
-    tags?: unknown
-  } | null
+  quality_score: unknown
+  tags: unknown
 }
 
 const createSourceBreakdown = (): SourceBreakdown => ({
@@ -33,7 +31,7 @@ export async function computeDashboardStats(
   const [rows, contradictionsResult] = await Promise.all([
     fetchAllRows<EntryStatsRow>((from, to) => supabase
       .from("knowledge_entries")
-      .select("source_type, is_favorite, distilled")
+      .select("source_type, is_favorite, quality_score:distilled->quality_score, tags:distilled->tags")
       .eq("user_id", userId)
       .order("id")
       .range(from, to)),
@@ -62,9 +60,7 @@ export async function computeDashboardStats(
       favoriteEntries += 1
     }
 
-    const distilled = row.distilled
-    const qualityScore =
-      typeof distilled?.quality_score === "number" ? distilled.quality_score : Number.NaN
+    const qualityScore = typeof row.quality_score === "number" ? row.quality_score : Number.NaN
     if (Number.isFinite(qualityScore)) {
       qualityScoreTotal += qualityScore
       qualityScoreCount += 1
@@ -78,8 +74,8 @@ export async function computeDashboardStats(
       }
     }
 
-    if (Array.isArray(distilled?.tags)) {
-      for (const rawTag of distilled.tags) {
+    if (Array.isArray(row.tags)) {
+      for (const rawTag of row.tags) {
         if (typeof rawTag !== "string") continue
         const normalizedTag = rawTag.trim()
         if (!normalizedTag) continue

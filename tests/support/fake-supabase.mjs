@@ -4,6 +4,11 @@ import { as } from "./database.mjs"
 
 const ROW_CAP = 1000 // PostgREST's default max-rows on Supabase
 const identifier = (name) => `"${name.trim().replaceAll('"', "")}"`
+// A select item may be renamed and may reach into JSON: "tags:distilled->tags".
+const selected = (item) => {
+  const [alias, path] = item.includes(":") ? item.split(":") : [null, item]
+  return `${column(path.trim())}${alias ? ` as ${identifier(alias)}` : ""}`
+}
 const column = (name) => {
   const [base, key] = name.split("->")
   return key ? `${identifier(base)} -> '${key}'` : identifier(base)
@@ -47,7 +52,7 @@ class Query {
   }
 
   sql() {
-    const list = this.columns === "*" ? "*" : this.columns.split(",").map(identifier).join(", ")
+    const list = this.columns === "*" ? "*" : this.columns.split(",").map(selected).join(", ")
     const table = `public.${identifier(this.table)}`
     if (this.action === "select") {
       return this.options?.head
