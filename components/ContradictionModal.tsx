@@ -9,6 +9,7 @@ import type { KnowledgeEntry, Contradiction, ContradictionCoverage } from "../ty
 import { ApiClientError, toApiClientError, toUserFacingErrorMessage } from "@/lib/api/client-errors"
 import { useRouter } from "next/navigation"
 import { contradictionRequestKey, scheduleAbortableRequest } from "@/lib/request-lifecycle"
+import { useModalFocus } from "@/lib/use-modal-focus"
 import type { ContradictionReview } from "@/lib/contradiction-evidence"
 
 interface ContradictionModalProps {
@@ -38,27 +39,10 @@ const ContradictionDialog: React.FC<ContradictionModalProps> = ({ onClose, entri
     onCloseRef.current = onClose
   }, [onAnalyzed, onClose])
 
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null
-    const overflow = document.body.style.overflow
-    document.body.style.overflow = "hidden"
-    dialogRef.current?.querySelector<HTMLButtonElement>("button")?.focus()
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault()
-        cancelRequestRef.current?.()
-        onCloseRef.current()
-      }
-      if (event.key !== "Tab") return
-      const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input, textarea, select, [tabindex=\"0\"]") ?? [])
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
-    }
-    document.addEventListener("keydown", keydown)
-    return () => { document.removeEventListener("keydown", keydown); document.body.style.overflow = overflow; previous?.focus() }
-  }, [])
+  useModalFocus(dialogRef, true, () => {
+    cancelRequestRef.current?.()
+    onCloseRef.current()
+  })
 
   useEffect(() => {
     const entryIds = JSON.parse(requestKey) as string[]

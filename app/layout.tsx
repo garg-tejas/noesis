@@ -16,9 +16,15 @@ const manrope = Manrope({
   display: "swap",
 })
 
+const title = "Noesis | Your research desk"
+const description = "A personal reading library for source material, distilled ideas, notes, and evidence-led source comparisons."
+
 export const metadata: Metadata = {
-  title: "Noesis | Your research desk",
-  description: "A personal reading library for source material, distilled ideas, notes, and evidence-led source comparisons.",
+  title,
+  description,
+  // The preview image is app/opengraph-image.png.
+  openGraph: { type: "website", siteName: "Noesis", title, description },
+  twitter: { card: "summary_large_image", title, description },
   icons: {
     icon: [
       { url: "/favicon.svg", type: "image/svg+xml" },

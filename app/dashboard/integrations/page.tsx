@@ -49,6 +49,8 @@ export default function IntegrationsPage() {
   const [retryingId, setRetryingId] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The first load failed: the connection state is unknown, which is not the same as "not connected".
+  const [loadFailed, setLoadFailed] = useState(false)
 
   const applyIntegration = useCallback((integration: Integration, events: FailedEvent[]) => {
     setIntegration(integration)
@@ -66,7 +68,9 @@ export default function IntegrationsPage() {
     Promise.all([fetchIntegration(controller.signal), fetchFailedEvents(controller.signal)])
       .then(([integration, events]) => { if (!controller.signal.aborted) applyIntegration(integration, events) })
       .catch((err) => {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Could not load integration")
+        if (controller.signal.aborted) return
+        setLoadFailed(true)
+        setError(err instanceof Error ? err.message : "Could not load integration")
       })
       .finally(() => { if (!controller.signal.aborted) setIsLoading(false) })
     return () => controller.abort()
@@ -175,8 +179,9 @@ export default function IntegrationsPage() {
           <div className="space-y-6 p-7 sm:p-10">
             {isLoading ? <div className="flex items-center gap-2 text-sm text-stone-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading connection…</div> : null}
             {message ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div> : null}
-            {error ? <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div> : null}
+            {error ? <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}{loadFailed ? <button type="button" className="ml-3 font-semibold underline" onClick={() => window.location.reload()}>Retry</button> : null}</div> : null}
 
+            {isLoading || loadFailed ? null : <>
             <div className="flex gap-1 border-b border-stone-200">
               <button onClick={() => setActiveTab("connection")} className={`border-b-2 px-3 py-2 text-sm font-semibold transition ${activeTab === "connection" ? "border-[#253a31] text-[#253a31]" : "border-transparent text-stone-500 hover:text-stone-800"}`}>Connection</button>
               {failedEvents.length > 0 ? <button onClick={() => setActiveTab("attention")} className={`inline-flex items-center gap-2 border-b-2 px-3 py-2 text-sm font-semibold transition ${activeTab === "attention" ? "border-red-700 text-red-800" : "border-transparent text-stone-500 hover:text-stone-800"}`}><AlertTriangle className="h-4 w-4" /> Needs attention <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-xs text-red-800">{failedEvents.length}</span></button> : null}
@@ -215,6 +220,7 @@ export default function IntegrationsPage() {
             </form> : null}
 
             {activeTab === "connection" && integration ? <button onClick={disconnect} className="inline-flex items-center gap-2 text-sm font-semibold text-red-700 transition hover:text-red-900"><Trash2 className="h-4 w-4" /> Disconnect and erase session</button> : null}
+            </>}
           </div>
         </section>
       </div>

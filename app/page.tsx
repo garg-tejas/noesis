@@ -1,6 +1,8 @@
 import Link from "next/link"
 import { ArrowRight, BookOpen, GitCompareArrows, Search } from "lucide-react"
 import { LandingAuthNav } from "@/components/landing/LandingAuthNav"
+const productAlt = "The Noesis reading room: saved articles, videos and threads with their distilled ideas, topics and model scores"
+
 export default function Page() {
   return (
     <div>
@@ -41,6 +43,13 @@ export default function Page() {
             </div>
           </aside>
         </section>
+        <figure aria-label="Product preview" className="max-w-6xl mx-auto px-6 md:px-12 pb-16 md:pb-24">
+          <picture>
+            <source media="(min-width: 640px)" srcSet="/reading-room.png" width={1280} height={860} />
+            <img src="/reading-room-phone.png" alt={productAlt} width={780} height={1200} loading="lazy" className="w-full h-auto border border-border rounded-sm shadow-xl" />
+          </picture>
+          <figcaption className="desk-label text-muted-foreground mt-4">The reading room, shown with sample data</figcaption>
+        </figure>
         <section id="method" className="bg-[#101720] text-[#f5f3ed] px-6 md:px-12 py-16 md:py-20">
           <div className="max-w-6xl mx-auto">
             <div className="flex flex-wrap justify-between gap-6 items-end border-b border-white/20 pb-9 mb-10">

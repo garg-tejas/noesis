@@ -1,7 +1,8 @@
 "use client";
 
 import type React from "react";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
+import { useModalFocus } from "@/lib/use-modal-focus";
 import { X, Loader2, Sparkles, AlertCircle, Link } from "lucide-react";
 import { saveEntry, type NewEntry } from "../services/storageService";
 import type { KnowledgeEntry, SourceType } from "../types";
@@ -140,6 +141,9 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
     [author, handleClose, onSuccess, rawText, router, sourceType, url],
   );
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalFocus(dialogRef, isOpen, handleClose);
+
   const isYouTube = sourceType === "youtube";
   const isSubstack = sourceType === "substack";
   const isSubmitDisabled =
@@ -151,7 +155,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="ingestion-title" className="bg-card rounded-sm shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="ingestion-title" className="bg-card rounded-sm shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
         <div className="flex items-center justify-between p-6 border-b border-border">
           <h2 id="ingestion-title" className="text-xl font-semibold text-gray-800 flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-brand-600" />
@@ -168,7 +172,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
 
         <div className="p-6 overflow-y-auto">
           {error && (
-            <div className="mb-4 p-4 bg-red-50 border border-red-100 rounded-sm flex items-start gap-3 text-red-700">
+            <div role="alert" className="mb-4 p-4 bg-red-50 border border-red-100 rounded-sm flex items-start gap-3 text-red-700">
               <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
               <p className="text-sm">{error}</p>
             </div>
@@ -179,13 +183,14 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Source Type
               </label>
-              <div className="flex bg-muted p-1 rounded-sm">
+              <div role="group" aria-label="Source type" className="grid grid-cols-2 sm:flex bg-muted p-1 rounded-sm">
                 {(["twitter", "blog", "substack", "youtube"] as SourceType[]).map(
                   (type) => (
                     <button
                       key={type}
                       type="button"
                       onClick={() => handleSourceTypeChange(type)}
+                      aria-pressed={sourceType === type}
                       className={`flex-1 py-1.5 text-sm font-medium rounded-sm transition-all ${
                         sourceType === type
                           ? "bg-white text-gray-900 shadow-sm"
@@ -206,7 +211,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Substack Post URL <span className="text-red-500">*</span>
                 </label>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="url"
                     value={url}
@@ -214,6 +219,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                       setUrl(e.target.value);
                       setFetchStatus("idle");
                     }}
+                    aria-label="Substack post URL"
                     placeholder="https://example.substack.com/p/your-post"
                     className="flex-1 px-3 py-2 border border-border rounded-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
                   />
@@ -221,7 +227,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                     type="button"
                     onClick={handleFetchSubstack}
                     disabled={isFetching || !url.trim()}
-                    className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-sm shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                    className="flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-sm shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     {isFetching ? (
                       <>
@@ -247,8 +253,8 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
             )}
 
             {!isSubstack && (
-              <div className="grid grid-cols-2 gap-4">
-                <div className={isYouTube ? "col-span-2" : ""}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className={isYouTube ? "sm:col-span-2" : ""}>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     {isYouTube ? "YouTube URL" : "Original URL (Optional)"}
                     {isYouTube && <span className="text-red-500 ml-1">*</span>}
@@ -257,6 +263,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                     type="url"
                     value={url}
                     onChange={(e) => setUrl(e.target.value)}
+                    aria-label={isYouTube ? "YouTube URL" : "Original URL"}
                     placeholder={
                       isYouTube ? "https://youtube.com/watch?v=..." : "https://..."
                     }
@@ -279,6 +286,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                       type="text"
                       value={author}
                       onChange={(e) => setAuthor(e.target.value)}
+                      aria-label="Author or handle"
                       placeholder={
                         sourceType === "twitter" ? "@username" : "Author Name"
                       }
@@ -298,6 +306,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                   type="text"
                   value={author}
                   onChange={(e) => setAuthor(e.target.value)}
+                  aria-label={isYouTube ? "Channel name" : "Author"}
                   placeholder={isYouTube ? "Channel name" : "Auto-filled from post"}
                   className="w-full px-3 py-2 border border-border rounded-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent outline-none transition-all"
                 />
@@ -322,6 +331,7 @@ const IngestionModal: React.FC<IngestionModalProps> = ({
                 <textarea
                   value={rawText}
                   onChange={(e) => setRawText(e.target.value)}
+                  aria-label="Content to curate"
                   placeholder={
                     isSubstack
                       ? "Click 'Fetch Post' above to auto-populate this field..."

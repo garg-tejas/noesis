@@ -13,6 +13,7 @@ import {
     Mail,
     Scale,
     Settings,
+    SlidersHorizontal,
 } from "lucide-react"
 import dynamic from "next/dynamic"
 import KnowledgeCard from "@/components/KnowledgeCard"
@@ -79,6 +80,7 @@ export default function DashboardPage() {
     const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("")
     const [reloadCount, setReloadCount] = useState(0)
     const statsStaleRef = useRef(true)
+    const [showTools, setShowTools] = useState(false)
 
     const hasActiveFilters =
         filters.searchQuery.trim().length > 0 ||
@@ -203,6 +205,9 @@ export default function DashboardPage() {
     const showMeaningSearch = searchByIdea && debouncedSearchQuery.length >= 2
     const meaningMinQuality = Math.max(filters.minQualityScore, showLowQuality ? 0 : 40)
 
+    // Nothing has ever loaded: say so, rather than showing an empty library.
+    const loadFailed = queryError !== null && dashboardStats === null
+
     if (isLoading) return <DashboardSkeleton />
 
     return (
@@ -215,6 +220,8 @@ export default function DashboardPage() {
                         {([{ value: "all", label: "All sources", Icon: Layout }, { value: "twitter", label: "Threads / X", Icon: Twitter }, { value: "blog", label: "Articles", Icon: BookOpen }, { value: "youtube", label: "Video", Icon: Youtube }, { value: "substack", label: "Substack", Icon: Mail }] as const).map(({ value, label, Icon }) => <button key={value} type="button" aria-pressed={filters.sourceFilter === value} className="desk-nav-button" onClick={() => { setCurrentPage(1); setFilters(f => ({ ...f, sourceFilter: value })) }}><Icon size={16} />{label}</button>)}
                     </nav>
                 </div>
+                <button type="button" className="desk-tools-toggle" aria-expanded={showTools} aria-controls="desk-tools" onClick={() => setShowTools(open => !open)}><SlidersHorizontal size={15} />{showTools ? "Hide filters and tools" : "Filters and tools"}</button>
+                <div id="desk-tools" className="desk-tools" data-open={showTools}>
                 <div className="border-y border-[#34404d] py-5">
                     <p className="desk-label mb-3">Cross-source research</p>
                     <button type="button" onClick={openComparison} className="desk-nav-button !text-[#a4c3ff]"><GitCompareArrows size={17} />Compare source claims</button>
@@ -223,23 +230,24 @@ export default function DashboardPage() {
                 </div>
                 <div className="desk-sidebar-filters space-y-6">
                     <div><label htmlFor="quality-threshold" className="desk-label flex justify-between mb-4">Model score minimum <span>{filters.minQualityScore}</span></label><input id="quality-threshold" type="range" min="0" max="100" step="5" value={filters.minQualityScore} onChange={e => { setCurrentPage(1); setFilters(f => ({ ...f, minQualityScore: Number(e.target.value) })) }} className="w-full accent-[#a4c3ff]" /><label className="flex gap-2 items-center text-xs text-[#c5ced7] mt-3"><input type="checkbox" checked={showLowQuality} onChange={e => { setCurrentPage(1); setShowLowQuality(e.target.checked) }} />Include scores below 40</label><p className="text-[11px] leading-5 text-[#a4b1bf] mt-3">Generated scores help sort the library; they do not verify a source.</p></div>
-                    <div><p className="desk-label mb-3">Topics</p><div className="flex flex-wrap gap-2">{availableTags.length ? availableTags.map(tag => <button key={tag} type="button" aria-pressed={filters.selectedTags.includes(tag)} onClick={() => toggleTag(tag)} className={`source-tag ${filters.selectedTags.includes(tag) ? "!bg-[#a4c3ff] !text-[#101720] !border-[#a4c3ff]" : "!border-[#34404d] text-[#c5ced7]"}`}>{tag}</button>) : <span className="text-xs text-[#a4b1bf]">Topics appear when you add sources.</span>}</div></div>
+                    <div><p className="desk-label mb-3">Topics</p><div className="flex flex-wrap gap-2">{availableTags.length ? availableTags.map(tag => <button key={tag} type="button" aria-pressed={filters.selectedTags.includes(tag)} onClick={() => toggleTag(tag)} className={`source-tag ${filters.selectedTags.includes(tag) ? "!bg-[#a4c3ff] !text-[#101720] !border-[#a4c3ff]" : "!border-[#34404d] text-[#c5ced7]"}`}>{tag}</button>) : <span className="text-xs text-[#a4b1bf]">{loadFailed ? "Topics could not be loaded." : "Topics appear when you add sources."}</span>}</div></div>
                 </div>
                 <div className="desk-account mt-auto pt-6 border-t border-[#34404d] space-y-3">
                     <p className="text-xs text-[#a4b1bf] truncate" title={userEmail}>{userEmail}</p>
                     <Link href="/dashboard/integrations" className="flex items-center gap-2 text-xs text-[#c5ced7]"><Settings size={14} />Source integrations</Link>
                     <button onClick={handleLogout} className="flex items-center gap-2 text-xs text-[#c5ced7]"><LogOut size={14} />Sign out</button>
                 </div>
+                </div>
             </aside>
             <main className="desk-workspace" id="library">
                 <header className="desk-masthead">
-                    <div><p className="desk-label text-primary mb-3">Library / Working collection</p><h1 className="text-4xl md:text-5xl">The reading room</h1><p className="text-sm text-muted-foreground mt-3">{showMeaningSearch ? "Ranked by keywords and meaning" : <>{pagination.total} {pagination.total === 1 ? "source" : "sources"}{hasActiveFilters ? " in this view" : " to think with"}</>}</p></div>
+                    <div><p className="desk-label text-primary mb-3">Library / Working collection</p><h1 className="text-4xl md:text-5xl">The reading room</h1><p className="text-sm text-muted-foreground mt-3">{loadFailed ? "Your library is unavailable right now" : showMeaningSearch ? "Ranked by keywords and meaning" : <>{pagination.total} {pagination.total === 1 ? "source" : "sources"}{hasActiveFilters ? " in this view" : " to think with"}</>}</p></div>
                     <button onClick={() => setIsModalOpen(true)} className="desk-link desk-link-primary"><Plus size={17} />Add a source</button>
                 </header>
                 <section aria-label="Library overview" className="desk-stats">
                     {[{ label: "Saved sources", value: dashboardStats?.totalEntries }, { label: "Model score / 100", value: dashboardStats?.averageQualityScore }, { label: "Favorites", value: dashboardStats?.favoriteEntries }, { label: "Tracked tensions", value: dashboardStats?.contradictionCount }].map(stat => <div key={stat.label}><p className="desk-label text-muted-foreground">{stat.label}</p><p className="font-display text-3xl mt-2">{stat.value ?? "—"}</p></div>)}
                 </section>
-                {queryError ? <div role="alert" className="border border-red-200 bg-red-50 p-4 mb-5 text-sm text-red-800">{queryError}<button className="ml-3 underline" onClick={handleDataMutation}>Retry</button></div> : null}
+                {queryError ? <div role="alert" className="border border-red-200 bg-red-50 p-4 mb-5 text-sm text-red-800">{queryError}{loadFailed ? <span className="block">Your saved sources have not been changed.</span> : null}<button className="ml-3 underline" onClick={handleDataMutation}>Retry</button></div> : null}
                 <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
                     <label className="relative flex-1 min-w-0 max-w-xl"><span className="sr-only">Search sources and personal notes</span><Search size={17} className="absolute left-3 top-3.5 text-muted-foreground" /><input type="search" value={filters.searchQuery} onChange={e => { setCurrentPage(1); setFilters(f => ({ ...f, searchQuery: e.target.value })) }} placeholder="Search sources, ideas, and notes..." className="w-full border border-border rounded-sm bg-card pl-10 pr-3 py-3 text-sm" /></label>
                     <label className="flex gap-2 items-center text-xs text-muted-foreground"><input type="checkbox" checked={searchByIdea} onChange={e => setSearchByIdea(e.target.checked)} />Search by meaning</label>
