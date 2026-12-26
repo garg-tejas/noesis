@@ -65,7 +65,6 @@ export default function DashboardPage() {
     const [userEmail, setUserEmail] = useState<string>("")
     const [isLoading, setIsLoading] = useState(true)
     const [isRefreshing, setIsRefreshing] = useState(false)
-    const [isAuthenticated, setIsAuthenticated] = useState(false)
     const [queryError, setQueryError] = useState<string | null>(null)
     const [dashboardStats, setDashboardStats] = useState<DashboardStats | null>(null)
 
@@ -102,7 +101,6 @@ export default function DashboardPage() {
             }
 
             setUserEmail(user.email || "")
-            setIsAuthenticated(true)
         }
         init()
     }, [router])
@@ -143,7 +141,7 @@ export default function DashboardPage() {
 
     // A new query or change replaces the running request, so an older response never overwrites a newer one.
     useEffect(() => {
-        if (!isAuthenticated) return
+        // Does not wait for the user lookup above: the API authenticates each request itself.
         return scheduleAbortableRequest(
             async (signal): Promise<{ entries: EntrySearchResult; stats?: DashboardStats }> => {
                 setIsRefreshing(true)
@@ -169,7 +167,7 @@ export default function DashboardPage() {
                 },
             }
         )
-    }, [isAuthenticated, entryQuery, reloadCount, showError])
+    }, [entryQuery, reloadCount, showError])
 
     const handleDataMutation = useCallback(() => {
         statsStaleRef.current = true
